@@ -1,15 +1,5 @@
-//============================================================================
-//
-//  OKI MSM5205 ADPCM decoder
 //  Copyright (C) 2026 Rodimus
 //  Based on MAME msm5205.cpp (BSD-3-Clause, Aaron Giles)
-//
-//  12-bit signal, 10-bit DAC output. One nibble per 'step' pulse (the VCK edge); 'rst' is the
-//  chip RESET input sampled at that edge (clears signal and step).
-//
-//============================================================================
-//
-//============================================================================
 
 module msm5205
 (
@@ -69,6 +59,6 @@ always_ff @(posedge clk) begin
     end
 end
 
-assign signal = {sig_q[11:2], 2'b00};                         // 10-bit DAC
+assign signal = {sig_q[11:2], 2'b00};
 
 endmodule

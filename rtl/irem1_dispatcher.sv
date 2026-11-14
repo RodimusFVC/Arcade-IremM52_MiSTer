@@ -1,36 +1,15 @@
-//============================================================================
-//
-//  Irem1 - board top (dispatcher)
 //  Copyright (C) 2026 Rodimus
-//  Based on MAME irem/m52.cpp, m57.cpp, m58.cpp, travrusa.cpp (BSD-3-Clause; Nicola Salmoria,
-//  Phil Stroffolino, Lee Taylor)
-//
-//  CPU, sound chip, ROM and RAM pools live here; boards in rtl/boards/ drive them through ports,
-//  selected by variant (index 1 byte 0, numbering = tools/gen_mra.py SUPPORTED):
-//    0  M52 board         mpatrol, mpatrolw, mranger                       M52-SOUND-C
-//    1  M52, Alpha One mod (alpha1v)                                       M52-SOUND-C
-//    2  M57 board         troangel, newtangl                               M52-SOUND-C
-//    3  M58 board         10yard, 10yardj, vs10yard*, 10yard85             large sound map, 2x MSM5205
-//    4  Traverse USA      travrusa, travrusab*, mototour, motorace         M52-SOUND-C
-//    5  Shot Rider        shtrider, shtridera (own sprite layout / palette) M52-SOUND-C
-//    6  Shot Rider bootleg shtriderb (+ I/O port 0x11 read)                M52-SOUND-C
-//  CPU ROM decode (index 1 byte 2, on read): 1 = motorace (address + data bitswap), 2 = shtridera (data bitswap).
-//  Every board: Z80 at 18.432 MHz / 6, 6.144 MHz pixel clock, 384 x 282 raster; one shared sound board
-//  (M6803 at 3.579545 MHz, 2x AY-3-8910 at 3.579545 / 4, MSM5205 at 384 kHz).
-//
-//  Clock: 49.152 MHz = 8 x 6.144 MHz; the 3.579545 MHz sound clock is a fractional enable.
-//
-//============================================================================
+// Based on MAME m52.cpp, m57.cpp, m58.cpp, travrusa.cpp (Nicola Salmoria, Phil Stroffolino, Lee Taylor, BSD-3-Clause)
 
 module irem1_dispatcher
 (
-    input  logic        clk,            // 49.152 MHz
+    input  logic        clk,
     input  logic        reset,
     input  logic        pause,
     input  logic  [7:0] variant,
     input  logic  [3:0] rom_dec,
     input  logic  [7:0] game_flags2,
-    input  logic [47:0][7:0] rom_rgn,   // index 1 bytes 64-111: ROM region table (Shared ROM store, below)
+    input  logic [47:0][7:0] rom_rgn,
     output logic        ce_pix,
 
     input  logic  [7:0] in0,
@@ -66,7 +45,6 @@ module irem1_dispatcher
 
 /////////////////////////////  Shared CPU / sound chip pool  /////////////////////////////
 
-// Main Z80 (T80pa; /WAIT comes from the scrolling video board, schematic D-9454 / D-9456 CN2-10A)
 chip_pool_pkg::z80pa_i_t z80pa_0_i;
 chip_pool_pkg::z80pa_o_t z80pa_0_o;
 
@@ -74,7 +52,7 @@ wire [15:0] z80pa_0_a;
 wire  [7:0] z80pa_0_do;
 wire        z80pa_0_m1_n, z80pa_0_mreq_n, z80pa_0_iorq_n, z80pa_0_rd_n, z80pa_0_wr_n, z80pa_0_rfsh_n;
 
-T80pa #(.Mode(0)) z80pa_0
+t80sv_T80pa #(.Mode(0)) z80pa_0
 (
     .RESET_n (~reset & z80pa_0_i.reset_n), .CLK(clk), .CEN_p(z80pa_0_i.cen_p), .CEN_n(z80pa_0_i.cen_n),
     .WAIT_n  (z80pa_0_i.wait_n), .INT_n(z80pa_0_i.int_n), .NMI_n(z80pa_0_i.nmi_n), .BUSRQ_n(1'b1),
@@ -87,7 +65,6 @@ assign z80pa_0_o.a = z80pa_0_a;           assign z80pa_0_o.dout = z80pa_0_do;
 assign z80pa_0_o.m1_n = z80pa_0_m1_n;     assign z80pa_0_o.mreq_n = z80pa_0_mreq_n; assign z80pa_0_o.iorq_n = z80pa_0_iorq_n;
 assign z80pa_0_o.rd_n = z80pa_0_rd_n;     assign z80pa_0_o.wr_n = z80pa_0_wr_n;     assign z80pa_0_o.rfsh_n = z80pa_0_rfsh_n;
 
-// Sound MC6803 (rtl/cpu/m6803.sv around jt680x, Jose Tejada)
 chip_pool_pkg::m6803_i_t m6803_0_i;
 chip_pool_pkg::m6803_o_t m6803_0_o;
 
@@ -99,8 +76,6 @@ m6803 m6803_0
     .mode(m6803_0_i.mode)
 );
 
-// AY-3-8910 x 2 (jt49_bus, Jose Tejada): ay[0] = 45M (IOA = sound latch, IOB = MSM5205 control), ay[1] = 45L
-// Output through the 470 ohm load (schematic R2 470); levels are mapped through that load curve in the boards.
 chip_pool_pkg::ay_i_t [1:0] ay_i;
 chip_pool_pkg::ay_o_t [1:0] ay_o;
 
@@ -120,7 +95,6 @@ generate
     end
 endgenerate
 
-// MSM5205 x 2: [0] every variant, [1] M58 only.
 chip_pool_pkg::msm5205_i_t [1:0] msm5205_i;
 chip_pool_pkg::msm5205_o_t [1:0] msm5205_o;
 genvar mi;
@@ -137,17 +111,10 @@ endgenerate
 
 /////////////////////////////  Shared ROM blocks  /////////////////////////////
 
-// One packed store (tools/gen_mra.py place()): rom0 = 128K, every CPU / graphics region of the set packed from 0;
-// rom1 = 4K at index-0 address 0x20000, every colour / lookup PROM (decoded on read, never at load).
-// Size = the largest single set (10-Yard Fight: 0x20000 + 0x520 PROM bytes), not the sum of region maxima.
-// Region table (index 1 bytes 64-111), slot n at byte 64 + 6n: base, start, len (little-endian u16, 256-byte units):
-// store address = base + (region offset - start); slots 0 main CPU, 1 sound CPU, 2 tiles (M52 tx), 3 sprites,
-// 4-6 M52 backgrounds bg0-bg2, 7 PROMs (base relative to 0x20000). Load decode never depends on the variant.
-logic [16:0] rom0_aa, rom0_ab;      // port A: second reader when not loading; port B: reader
+logic [16:0] rom0_aa, rom0_ab;
 logic  [7:0] rom0_qa, rom0_qb;
 logic [11:0] rom1_aa, rom1_ab;
 logic  [7:0] rom1_qa, rom1_qb;
-// port A: main and sound CPU on alternate clocks (both hold their address for many clocks); data latched per CPU
 logic [16:0] main_rom_a, snd_rom_a;
 logic  [7:0] main_rom_q, snd_rom_q;
 logic        rom_tog = 1'b0, rom_tog_d = 1'b0;
@@ -176,38 +143,30 @@ dpram_dc #(.widthad_a(12)) rom1
 
 /////////////////////////////  Shared RAM pool  /////////////////////////////
 
-// Port A = CPU (or hiscore while paused), port B = video.
-// wram   4K: main work RAM          (M52 / M57 E000-E7FF 2K; M58 / Traverse USA / alpha1v E000-EFFF 4K)
-// vram   4K: tile video + colour RAM (M52 8000-87FF; M57 8000-87FF; M58 / Traverse USA 8000-8FFF)
-// sram  512: sprite RAM             (M52 C800-C8FF (+alpha1v C9FF); M57 C820-C8FF; M58 C820-C87F; Traverse USA C800-C9FF)
-// xram   4K: board extra RAM        (M57 scroll RAM 9000-91FF; M58 score-panel bitmap 9000-9FFF, write-only)
-// lbuf  2x512: sprite line buffers  (M52 character board: two banks of 4x 2125, swapped on V1; others alike)
 logic [11:0] wram_aa, wram_ab, vram_aa, vram_ab, xram_aa, xram_ab;
 logic  [8:0] sram_aa, sram_ab, lb0_aa, lb0_ab, lb1_aa, lb1_ab;
 logic  [7:0] wram_da, vram_da, xram_da, sram_da, lb0_da, lb1_da;
 logic        wram_wa, vram_wa, xram_wa, sram_wa, lb0_wa, lb1_wa;
 logic  [7:0] wram_qa, wram_qb, vram_qa, vram_qb, xram_qa, xram_qb, sram_qa, sram_qb, lb0_qa, lb0_qb, lb1_qa, lb1_qb;
-logic        lb0_wb, lb1_wb;                     // line buffers: port B clears behind the display read
+logic        lb0_wb, lb1_wb;
 assign wram_ab = '0;
-
-// Blocks: 0 wram (4K), 1 vram (4K), 2 xram (4K), 3 sram (512), 4 lbuf0 (512), 5 lbuf1 (512).
 
 localparam RAM_BLOCKS = 6;
 ram_pool_pkg::pram_i_t [RAM_BLOCKS-1:0] pool_i;
 ram_pool_pkg::pram_o_t [RAM_BLOCKS-1:0] pool_o;
 
-assign pool_i[0].a_addr = {3'd0, wram_aa}; assign pool_i[0].a_d = wram_da; assign pool_i[0].a_we = wram_wa;
-assign pool_i[0].b_addr = {3'd0, wram_ab}; assign pool_i[0].b_d = 8'd0;    assign pool_i[0].b_we = 1'b0;
-assign pool_i[1].a_addr = {3'd0, vram_aa}; assign pool_i[1].a_d = vram_da; assign pool_i[1].a_we = vram_wa;
-assign pool_i[1].b_addr = {3'd0, vram_ab}; assign pool_i[1].b_d = 8'd0;    assign pool_i[1].b_we = 1'b0;
-assign pool_i[2].a_addr = {3'd0, xram_aa}; assign pool_i[2].a_d = xram_da; assign pool_i[2].a_we = xram_wa;
-assign pool_i[2].b_addr = {3'd0, xram_ab}; assign pool_i[2].b_d = 8'd0;    assign pool_i[2].b_we = 1'b0;
-assign pool_i[3].a_addr = {6'd0, sram_aa}; assign pool_i[3].a_d = sram_da; assign pool_i[3].a_we = sram_wa;
-assign pool_i[3].b_addr = {6'd0, sram_ab}; assign pool_i[3].b_d = 8'd0;    assign pool_i[3].b_we = 1'b0;
-assign pool_i[4].a_addr = {6'd0, lb0_aa};  assign pool_i[4].a_d = lb0_da;  assign pool_i[4].a_we = lb0_wa;
-assign pool_i[4].b_addr = {6'd0, lb0_ab};  assign pool_i[4].b_d = 8'd0;    assign pool_i[4].b_we = lb0_wb;
-assign pool_i[5].a_addr = {6'd0, lb1_aa};  assign pool_i[5].a_d = lb1_da;  assign pool_i[5].a_we = lb1_wa;
-assign pool_i[5].b_addr = {6'd0, lb1_ab};  assign pool_i[5].b_d = 8'd0;    assign pool_i[5].b_we = lb1_wb;
+assign pool_i[0].a_addr = {4'd0, wram_aa}; assign pool_i[0].a_d = wram_da; assign pool_i[0].a_we = wram_wa;
+assign pool_i[0].b_addr = {4'd0, wram_ab}; assign pool_i[0].b_d = 8'd0;    assign pool_i[0].b_we = 1'b0;
+assign pool_i[1].a_addr = {4'd0, vram_aa}; assign pool_i[1].a_d = vram_da; assign pool_i[1].a_we = vram_wa;
+assign pool_i[1].b_addr = {4'd0, vram_ab}; assign pool_i[1].b_d = 8'd0;    assign pool_i[1].b_we = 1'b0;
+assign pool_i[2].a_addr = {4'd0, xram_aa}; assign pool_i[2].a_d = xram_da; assign pool_i[2].a_we = xram_wa;
+assign pool_i[2].b_addr = {4'd0, xram_ab}; assign pool_i[2].b_d = 8'd0;    assign pool_i[2].b_we = 1'b0;
+assign pool_i[3].a_addr = {7'd0, sram_aa}; assign pool_i[3].a_d = sram_da; assign pool_i[3].a_we = sram_wa;
+assign pool_i[3].b_addr = {7'd0, sram_ab}; assign pool_i[3].b_d = 8'd0;    assign pool_i[3].b_we = 1'b0;
+assign pool_i[4].a_addr = {7'd0, lb0_aa};  assign pool_i[4].a_d = lb0_da;  assign pool_i[4].a_we = lb0_wa;
+assign pool_i[4].b_addr = {7'd0, lb0_ab};  assign pool_i[4].b_d = 8'd0;    assign pool_i[4].b_we = lb0_wb;
+assign pool_i[5].a_addr = {7'd0, lb1_aa};  assign pool_i[5].a_d = lb1_da;  assign pool_i[5].a_we = lb1_wa;
+assign pool_i[5].b_addr = {7'd0, lb1_ab};  assign pool_i[5].b_d = 8'd0;    assign pool_i[5].b_we = lb1_wb;
 assign {wram_qa, wram_qb} = {pool_o[0].a_q, pool_o[0].b_q};
 assign {vram_qa, vram_qb} = {pool_o[1].a_q, pool_o[1].b_q};
 assign {xram_qa, xram_qb} = {pool_o[2].a_q, pool_o[2].b_q};
@@ -218,7 +177,7 @@ assign {lb1_qa, lb1_qb}   = {pool_o[5].a_q, pool_o[5].b_q};
 genvar rp;
 generate
     for (rp = 0; rp < RAM_BLOCKS; rp++) begin : rpool
-        localparam AW = (rp < 3) ? 12 : 9;       // blocks 0-2 4K, 3-5 512
+        localparam AW = (rp < 3) ? 12 : 9;
         dpram_dc #(.widthad_a(AW)) ram
         (
             .clock_a(clk), .address_a(pool_i[rp].a_addr[AW-1:0]), .data_a(pool_i[rp].a_d), .wren_a(pool_i[rp].a_we),
@@ -231,15 +190,11 @@ endgenerate
 
 /////////////////////////////  Boards  /////////////////////////////
 
-// Boards drive the pools through their own port sets; the active one (by variant) is muxed onto the pools, the pool
-// outputs go to every board. M52 = variants 0 (Moon Patrol) and 1 (Alpha One), M58 = variant 3 (10-Yard Fight),
-// Traverse USA = variants 4-6 (Traverse USA family, Shot Rider, Shot Rider bootleg), M57 = variant 2 (Tropical Angel).
 wire m58_sel  = variant == 8'd3;
 wire trav_sel = variant >= 8'd4 && variant <= 8'd6;
 wire m57_sel  = variant == 8'd2;
 wire m52_sel  = ~m58_sel & ~trav_sel & ~m57_sel;
 
-// per-board port bundles: [0] = M52, [1] = M58, [2] = Traverse USA, [3] = M57
 chip_pool_pkg::z80pa_i_t bd_cpu_i[4];
 logic [16:0] bd_main_rom_a[4], bd_vid_rom_a[4];
 logic [11:0] bd_pal_a[4], bd_clut_a[4];
@@ -250,7 +205,7 @@ logic        bd_wram_we[4], bd_vram_wa[4], bd_sram_wa[4], bd_xram_wa[4], bd_snd_
 logic  [1:0] bd_lb_wa[4], bd_lb_wb[4];
 logic  [7:0] bd_r[4], bd_g[4], bd_b[4];
 logic        bd_hs[4], bd_vs[4], bd_hbl[4], bd_vbl[4];
-assign {bd_xram_aa[0], bd_xram_ab[0], bd_xram_da[0], bd_xram_wa[0]} = '0;   // M52 / Traverse USA: no extra RAM
+assign {bd_xram_aa[0], bd_xram_ab[0], bd_xram_da[0], bd_xram_wa[0]} = '0;
 assign {bd_xram_aa[2], bd_xram_ab[2], bd_xram_da[2], bd_xram_wa[2]} = '0;
 
 m52_board m52
@@ -359,7 +314,7 @@ assign ce_pix = bd_ce_pix[bs];
 assign {video_r, video_g, video_b} = {bd_r[bs], bd_g[bs], bd_b[bs]};
 assign {video_hs, video_vs, video_hblank, video_vblank} = {bd_hs[bs], bd_vs[bs], bd_hbl[bs], bd_vbl[bs]};
 
-// MSM5205 control uses the MAME map (4 kHz VCK / NMI) rather than the drawing's 8 kHz; do not change it.
+// MSM5205 VCK / NMI at 4 kHz, not the drawing's 8 kHz: do not change
 irem_sound sound
 (
     .clk(clk), .reset(reset), .pause(pause), .large_map(variant == 8'd3), .msm_mame_map(1'b1), .rom_rgn(rom_rgn),

@@ -43,11 +43,11 @@ wire        ioctl_upload_req;
 wire  [7:0] ioctl_din;
 wire        ioctl_wr;
 wire  [7:0] ioctl_index;
-wire [26:0] ioctl_addr27;                     // hps_io's full address: the artwork download can pass 32 MB
-wire [24:0] ioctl_addr = ioctl_addr27[24:0];  // every other ioctl user
+wire [26:0] ioctl_addr27;
+wire [24:0] ioctl_addr = ioctl_addr27[24:0];
 wire  [7:0] ioctl_dout;
 wire [15:0] joystick_0, joystick_1;
-wire [15:0] joystick_r_analog_0, joystick_r_analog_1;   // right analog sticks: [15:8] Y, [7:0] X, signed
+wire [15:0] joystick_r_analog_0, joystick_r_analog_1;
 wire [21:0] gamma_bus;
 wire        direct_video;
 wire        video_rotated;
@@ -71,7 +71,7 @@ assign HDMI_BOB_DEINT = 0;
 wire signed [15:0] audio;
 assign AUDIO_L = pause_cpu ? 16'd0 : audio;
 assign AUDIO_R = pause_cpu ? 16'd0 : audio;
-assign AUDIO_S = 1;   // signed
+assign AUDIO_S = 1;
 assign AUDIO_MIX = 0;
 
 assign LED_DISK  = 0;
@@ -79,20 +79,6 @@ assign LED_POWER = 0;
 assign LED_USER  = ioctl_download;
 assign BUTTONS = 0;
 
-///////////////////////////////////////////////////
-
-// MRA index 1:
-//   byte 0      board variant (see rtl/irem1_dispatcher.sv)
-//   byte 1      flags: [0] 4-way joystick, [2] coins are 2-frame pulses, [4] vertical, [7] vertical is ROT90
-//   byte 2      CPU ROM decode (see rtl/irem1_dispatcher.sv)
-//   byte 3      board flags (see rtl/irem1_dispatcher.sv)
-//   bytes 4-9   idle level of every bit of the 6 ports (board order)
-//   bytes 10-15 per port: DIP switch byte that supplies it (bit 7 set = none, use the idle byte)
-//   bytes 16-63 input map, one byte per port bit (bit 0 first): control id, 0 = none; a pressed control inverts its bit
-//   bytes 64-111 ROM region table, 8 slots x {base, start, len} (u16 LE, 256-byte units; rtl/irem1_dispatcher.sv,
-//               Shared ROM blocks), written by tools/gen_mra.py from each set's ROM layout
-// Only DIP ports go in the MRA switch bytes: Main_MiSTer builds the default as int shifts, so a byte >= 0x80 at
-// position 3 sign-extends over bytes 4-7, and bytes 4+ are shifted by 32+ (mra_loader.cpp: binary[i] << (i * 8))
 reg [7:0] game_var    = 8'd0;
 reg [7:0] game_flags  = 8'h00;
 reg [3:0] rom_dec     = 4'd0;
@@ -102,10 +88,10 @@ reg [7:0] port_idle[6] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'hFF};
 reg [7:0] port_dip[6]  = '{8'h80,8'h80,8'h80,8'h80,8'h80,8'h80};
 reg [47:0][7:0] rom_rgn = '0;
 wire [5:0] map_idx  = ioctl_addr[5:0] - 6'd16;
-wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;      // bytes 4-9  -> 0-5
-wire [3:0] dip_idx4 = ioctl_addr[3:0] - 4'd10;     // bytes 10-15 -> 0-5
+wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;
+wire [3:0] dip_idx4 = ioctl_addr[3:0] - 4'd10;
 wire [2:0] dip_idx  = dip_idx4[2:0];
-wire [5:0] rgn_idx  = ioctl_addr[5:0];             // bytes 64-111 -> 0-47
+wire [5:0] rgn_idx  = ioctl_addr[5:0];
 
 always @(posedge CLK_SYS) begin
     if (ioctl_wr && ioctl_index == 8'd1) begin
@@ -125,13 +111,12 @@ wire vert_view = game_vert & ~status[12];
 
 wire [1:0] ar = status[9:8];
 
-wire        art_fb;                // artwork framebuffer on HDMI: square canvas pixels
+wire        art_fb;
 wire        art_wait, art_avail;
 wire [11:0] art_cw, art_ch;
 assign VIDEO_ARX = (!ar) ? (art_fb ? art_cw : vert_view ? 12'd3 : 12'd4) : (ar - 1'd1);
 assign VIDEO_ARY = (!ar) ? (art_fb ? art_ch : vert_view ? 12'd4 : 12'd3) : 12'd0;
 
-// Status bit layout kept the same as the Konami82 / Pac-Man cores (SDRAM entries [36:34], [48:45] unused here)
 `include "build_id.v"
 localparam CONF_STR = {
 	"Irem1;;",
@@ -164,7 +149,7 @@ localparam CONF_STR = {
 	"DIP;",
 	"-;",
 	"R0,Reset;",
-	"J1,Btn 1,Btn 2,Btn 3,Btn 4,Coin,Start 1P,Start 2P,Pause,Btn 5,Btn 6,Rack Test;",
+	"J1,Button 1,Button 2,Button 3,Button 4,Coin,Start 1P,Start 2P,Pause,Button 5,Button 6,Rack Test;",
 	"jn,A,B,X,Y,Select,Start,R,L;",
 	"V,v",`BUILD_DATE
 };
@@ -201,9 +186,6 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.ps2_key(ps2_key)
 );
 
-////////////////////   CLOCKS   ///////////////////
-
-// 49.152 MHz = 8 x the 6.144 MHz pixel clock (18.432 MHz / 3) of every Irem1 board (PLL from the Galaga core)
 pll pll
 (
 	.refclk(CLK_50M),
@@ -232,28 +214,22 @@ pll_cfg pll_cfg
 	.reconfig_from_pll(reconfig_from_pll)
 );
 
-// Hold the board in reset until the PLL is locked and the ROM download has finished
 wire reset = RESET | status[0] | buttons[1] | ioctl_download | ~locked;
-
-///////////////////         Keyboard           //////////////////
 
 wire [12:0] kb;
 /* verilator lint_off PINCONNECTEMPTY */
 ctl_keyboard keyboard(.clk(CLK_SYS), .ps2_key(ps2_key), .pause(pause_cpu), .kb(kb), .kbx());
 /* verilator lint_on PINCONNECTEMPTY */
 
-//////////////////  Arcade Buttons/Interfaces   ///////////////////////////
-
 wire [3:0] dir1_raw = {joystick_0[3] | kb[0], joystick_0[2] | kb[1], joystick_0[1] | kb[2], joystick_0[0] | kb[3]};
 wire [3:0] dir2_raw = joystick_1[3:0];
-wire [3:0] dir1, dir2;   // {U, D, L, R}
+wire [3:0] dir1, dir2;
 
 ctl_joy4way joy4way_1(.clk(CLK_SYS), .en(game_flags[0]), .in(dir1_raw), .out(dir1));
 ctl_joy4way joy4way_2(.clk(CLK_SYS), .en(game_flags[0]), .in(dir2_raw), .out(dir2));
 
 wire m_pause = joystick_0[11] | kb[12];
 
-// Coins are 2-frame impulses (MRA flag); Moon Patrol's service key stays a level
 wire coin1, coin2;
 ctl_coin_impulse #(.PAUSE_MODE(1)) coin_imp1(.clk(CLK_SYS), .pause(pause_cpu), .vblank(vblank), .en(game_flags[2]),
                            .coin_raw(joystick_0[8] | kb[8]), .coin(coin1));
@@ -264,31 +240,29 @@ wire rack_btn = joystick_0[14] | joystick_1[14];
 wire rack_tog;
 ctl_toggle rack_toggle(.clk(CLK_SYS), .clear(ioctl_download), .btn(rack_btn), .pause(pause_cpu), .q(rack_tog));
 
-wire [3:0] rstick0, rstick1;   // {U, D, L, R}
+wire [3:0] rstick0, rstick1;
 ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_0(.stick(joystick_r_analog_0), .dir(rstick0));
 ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_1(.stick(joystick_r_analog_1), .dir(rstick1));
 
-// control ids for the MRA input map: 0-35 shared (ctl_ids, pads never linked), 36-45 core-local
 wire [35:0] ctl36;
 ctl_ids ids(.joy0(joystick_0), .joy1(joystick_1), .kb(kb), .dir1(dir1), .dir2(dir2),
             .coin1(coin1), .coin2(coin2), .coin3(1'b0), .ctl(ctl36));
 wire [63:0] ctl =
 {
 	18'd0,
-	joystick_1[13] | rstick1[3],                    // 45 P2 R Up    (Btn 6)
-	joystick_1[12] | rstick1[2],                    // 44 P2 R Down  (Btn 5)
-	joystick_1[7]  | rstick1[1],                    // 43 P2 R Left  (Btn 4)
-	joystick_1[6]  | rstick1[0],                    // 42 P2 R Right (Btn 3)
-	joystick_0[13] | rstick0[3],                    // 41 P1 R Up    (Btn 6)
-	joystick_0[12] | rstick0[2],                    // 40 P1 R Down  (Btn 5)
-	joystick_0[7]  | rstick0[1],                    // 39 P1 R Left  (Btn 4)
-	joystick_0[6]  | rstick0[0],                    // 38 P1 R Right (Btn 3)
-	rack_tog,                                       // 37 rack test (toggle)
-	rack_btn,                                       // 36 rack test (held)
-	ctl36                                           // 35-0 shared ids
+	joystick_1[13] | rstick1[3],
+	joystick_1[12] | rstick1[2],
+	joystick_1[7]  | rstick1[1],
+	joystick_1[6]  | rstick1[0],
+	joystick_0[13] | rstick0[3],
+	joystick_0[12] | rstick0[2],
+	joystick_0[7]  | rstick0[1],
+	joystick_0[6]  | rstick0[0],
+	rack_tog,
+	rack_btn,
+	ctl36
 };
 
-// DIP switches arrive from the OSD via ioctl index 254
 reg [7:0] dip_sw[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'h00,8'h00,8'h00};
 always @(posedge CLK_SYS) begin
 	if (ioctl_wr && (ioctl_index == 8'd254) && !ioctl_addr[24:3])
@@ -303,7 +277,7 @@ genvar gi;
 generate
 	for (gi = 0; gi < 6; gi = gi + 1) begin : g_port
 		assign port_idle_flat[gi*8 +: 8] = port_idle[gi];
-		assign port_sel_flat[gi*8 +: 8]  = port_dip[gi];   // [7] = 1: idle byte, else DIP byte [2:0]
+		assign port_sel_flat[gi*8 +: 8]  = port_dip[gi];
 		assign in_port[gi] = in_ports[gi*8 +: 8];
 	end
 	for (gi = 0; gi < 8; gi = gi + 1) begin : g_dip
@@ -319,7 +293,6 @@ ctl_port_map #(.NP(6), .IDW(6), .BASE_MODE(1)) port_map
 	.dip_bytes(dip_bytes_flat), .dip_bit(144'd0), .ctl(ctl), .ovr_mask(48'd0), .ovr_val(48'd0), .ports(in_ports)
 );
 
-// PAUSE SYSTEM
 wire [23:0] rgb_out;
 pause #(8,8,8,49) pause
 (
@@ -330,16 +303,12 @@ pause #(8,8,8,49) pause
 	.options(~status[20:19])
 );
 
-///////////////                 Video                  ////////////////
-
 wire hs, vs;
 wire [7:0] r, g, b;
 wire ce_pix;
 wire        bd_hs, bd_vs, bd_hbl, bd_vbl;
 wire  [7:0] bd_r, bd_g, bd_b;
 
-// Artwork (ioctl index 5, OSD Game Options page): native composite on the core video (one pixel late),
-// full view through the DDR3 framebuffer on HDMI
 wire        art_run, art_ddr;
 wire [31:0] art_fb_base;
 wire  [7:0] art_burstcnt, art_be;
@@ -363,10 +332,9 @@ artwork #(.IDX(8'd5)) artwork
 	.DDRAM_DOUT(DDRAM_DOUT), .DDRAM_DOUT_READY(DDRAM_DOUT_READY), .DDRAM_RD(art_rd),
 	.DDRAM_DIN(art_din), .DDRAM_BE(art_be), .DDRAM_WE(art_we)
 );
-// Orientation Horz (rotated monitor): the artwork turns its own view, so it keeps the framebuffer
 assign art_fb = art_run & ~direct_video;
 
-wire rotate_ccw = ~game_flags[7];  // ROT270 sets rotate CCW, ROT90 sets CW
+wire rotate_ccw = ~game_flags[7];
 wire no_rotate  = ~game_vert | status[12] | direct_video;
 wire flip       = status[11];
 wire        sr_fb_en, sr_clk, sr_rd, sr_we;
@@ -386,7 +354,6 @@ screen_rotate screen_rotate
 	.DDRAM_BE(sr_be), .DDRAM_WE(sr_we), .DDRAM_RD(sr_rd)
 );
 
-// the artwork takes the framebuffer while it draws, and DDR3 while it loads or draws
 assign FB_EN     = art_fb | sr_fb_en;
 assign FB_FORMAT = art_fb ? 5'b00110  : sr_fb_format;
 assign FB_WIDTH  = art_fb ? art_cw    : sr_fb_w;
@@ -416,10 +383,6 @@ arcade_video #(256,24) arcade_video
 	.fx(status[18:16])
 );
 
-///////////////                 Board                  ////////////////
-
-// Flip: CRT Flip (status[22]) turns the board's own raster 180 degrees on every board (HDMI follows it; HDMI Flip
-// on top, as in Konami82); the board's game flip stays separate inside each board.
 irem1_dispatcher board
 (
 	.clk(CLK_SYS),
@@ -462,7 +425,6 @@ irem1_dispatcher board
 	.hs_write(hs_write_enable)
 );
 
-// Hiscore: config = MRA index 3, dump = index 4; RAM via the board's second port while the CPU is paused
 wire [15:0] hs_address;
 wire  [7:0] hs_data_in;
 wire  [7:0] hs_data_out;

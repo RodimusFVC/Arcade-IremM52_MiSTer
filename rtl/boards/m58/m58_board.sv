@@ -1,26 +1,9 @@
-//============================================================================
-//
-//  m58_board - Irem M58 board set (10-Yard Fight family, variant 3)
 //  Copyright (C) 2026 Rodimus
-//  Based on MAME irem/m58.cpp (BSD-3-Clause; Lee Taylor) and the 10-Yard Fight manual schematics p31-41
-//  (M58-A-A CPU / tilemap, M58-B-A timing / sprites / radar panel).
-//
-//  Same pool ports as m52_board.
-//  Raster: 384 x 282 at 6.144 MHz (as M52). Visible x 0-255, y 42-265 (224 lines = the drawing's VBLANK 272-495);
-//  IRQ0 at y 266, held until acknowledged.
-//  Layers: opaque 64 x 32 tilemap (8x8, 3 bpp, scroll x 9 bits / y 8 bits, dy 26), sprites (24 x 16x32 = two
-//  stacked 16x16), radar / score panel bitmap on top (x 208-255, written at 9000-9FFF, A800 = off).
-//  Colours: tilemap and panel = two 4-bit PROMs each (low / high nibble), sprites = lookup PROM + 32 x 8 PROM.
-//  Pixel pipeline: fetched in the 8 clocks of h, two palette reads at ph6 / ph7, colour formed at ph0 of h + 1,
-//  output during h + 2; blank and sync delayed to match.
-//  Flip (game flip XOR CRT Flip): raster mirror about the visible window (x -> 255 - x, y -> 307 - y).
-//  Not modelled: Z80 /WAIT from both video boards (drawing p33 / p41).
-//
-//============================================================================
+// Based on MAME m58.cpp (Lee Taylor, BSD-3-Clause)
 
 module m58_board
 (
-    input  logic        clk,                // 49.152 MHz
+    input  logic        clk,
     input  logic        reset,
     input  logic        pause,
     input  logic [47:0][7:0] rom_rgn,
@@ -66,20 +49,14 @@ module m58_board
     input  logic        hs_write
 );
 
-/////////////////////////////  Region table  /////////////////////////////
-
 wire [16:0] rom_base  = {rom_rgn[1][0],  rom_rgn[0],  8'h00};
 wire [16:0] rom_start = {rom_rgn[3][0],  rom_rgn[2],  8'h00};
 wire [16:0] rom_len   = {rom_rgn[5][0],  rom_rgn[4],  8'h00};
 wire [16:0] tx_base   = {rom_rgn[13][0], rom_rgn[12], 8'h00};
 wire [16:0] sp_base   = {rom_rgn[19][0], rom_rgn[18], 8'h00};
 wire [11:0] prom      = {rom_rgn[42][3:0], 8'h00};
-// PROM block: char lo +000, char hi +100, sprite pal +200, sprite lookup +220,
-// radar lo +320, radar hi +420
 wire [11:0] CH_LO = prom, CH_HI = prom + 12'h100, SP_PAL = prom + 12'h200, SP_CLUT = prom + 12'h220,
             RD_LO = prom + 12'h320, RD_HI = prom + 12'h420;
-
-/////////////////////////////  Raster  /////////////////////////////
 
 logic [2:0] ph = 3'd0;
 logic [8:0] hcnt = 9'd0, vcnt = 9'd0;
@@ -96,19 +73,14 @@ end
 
 wire hblank_raw = hcnt >= 9'd256;
 wire vblank_raw = vcnt < 9'd42 || vcnt > 9'd265;
-// HSYNC 32 px from x 288 (+2 x H adjust: 272-302; blanking 256-383, both porches > 0); VSYNC 3 lines from y 270
-// (V adjust clamped to +-3: 267-273; blanking 266-281 / 0-41)
 wire [8:0] hs_start = 9'd288 + {{4{h_adj[3]}}, h_adj, 1'b0};
 wire [3:0] vadj_c   = ($signed(v_adj) > 4'sd3) ? 4'd3 : ($signed(v_adj) < -4'sd3) ? 4'b1101 : v_adj;
 wire [8:0] vs_start = 9'd270 + {{5{vadj_c[3]}}, vadj_c};
 wire hsync_raw = hcnt >= hs_start && hcnt < hs_start + 9'd32;
 wire vsync_raw = vcnt >= vs_start && vcnt < vs_start + 9'd3;
 
-/////////////////////////////  Main CPU  /////////////////////////////
-
 wire [15:0] a = cpu_o.a;
 wire mem_wr = ~cpu_o.mreq_n & ~cpu_o.wr_n & cpu_o.rfsh_n;
-// interrupt acknowledge = M1 + IORQ with MREQ high (T80pa IntCycleD_n power-up glitch, see m52_board)
 wire int_ack = ~cpu_o.iorq_n & ~cpu_o.m1_n & cpu_o.mreq_n;
 logic mem_wr_d = 1'b0;
 always_ff @(posedge clk) mem_wr_d <= mem_wr;
@@ -119,17 +91,15 @@ logic int_n = 1'b1;
 always_ff @(posedge clk) begin
     if (reset)                                           int_n <= 1'b1;
     else if (int_ack)                                    int_n <= 1'b1;
-    else if (ce_pix && hcnt == 9'd383 && vcnt == 9'd265) int_n <= 1'b0;       // start of line 266
+    else if (ce_pix && hcnt == 9'd383 && vcnt == 9'd265) int_n <= 1'b0;
 end
 
-// Memory map: 0000-5FFF ROM, 8000-8FFF video RAM, 9000-9FFF panel (write only), A000 / A200 / A400 /
-// A800 scroll x low / high, scroll y, panel off, C820-C87F sprites, D000-D004 I/O, E000-EFFF RAM
 wire sel_rom  = a < 16'h6000;
 wire sel_vram = a[15:12] == 4'h8;
 wire sel_pnl  = a[15:12] == 4'h9;
 wire sel_sxl  = a == 16'hA000, sel_sxh = a == 16'hA200, sel_syl = a == 16'hA400, sel_pdis = a == 16'hA800;
 wire sel_sprt = a >= 16'hC820 && a <= 16'hC87F;
-wire sel_io   = a[15:3] == 13'h1A00 && a[2:0] <= 3'd4;                       // D000-D004
+wire sel_io   = a[15:3] == 13'h1A00 && a[2:0] <= 3'd4;
 wire sel_wram = a[15:12] == 4'hE;
 
 wire [16:0] rom_off = {1'b0, a} - rom_start;
@@ -146,13 +116,12 @@ always_ff @(posedge clk) begin
         if (sel_sxh)  scrollx_hi <= cpu_o.dout;
         if (sel_syl)  scrolly    <= cpu_o.dout;
         if (sel_pdis) pnl_dis    <= cpu_o.dout;
-        if (sel_io && a[2:0] == 3'd1) flip_reg <= cpu_o.dout[0];             // D001: flip (+ coin counters)
+        if (sel_io && a[2:0] == 3'd1) flip_reg <= cpu_o.dout[0];
     end
 end
-assign snd_wr  = mem_wstb && sel_io && a[2:0] == 3'd0;                       // D000: sound command
+assign snd_wr  = mem_wstb && sel_io && a[2:0] == 3'd0;
 assign snd_cmd = cpu_o.dout;
 
-// RAM ports A: CPU, or the hiscore engine while paused (same address map)
 wire [15:0] ra = pause ? hs_address : a;
 wire        ra_wram = ra[15:12] == 4'hE;
 wire        ra_vram = ra[15:12] == 4'h8;
@@ -187,10 +156,10 @@ always_comb begin
     else if (sel_sprt) cpu_di = sram_qa;
     else if (sel_io)   cpu_di = io_q;
     else if (sel_wram) cpu_di = wram_q;
-    else               cpu_di = 8'h00;                                       // unmapped read
+    else               cpu_di = 8'h00;
 end
 
-// per-field assigns: Quartus 17 rejects assignment patterns with non-constant members (error 10734)
+// per-field assigns: Quartus 17 rejects this assignment pattern (error 10734)
 assign cpu_i.reset_n = 1'b1;
 assign cpu_i.cen_p   = c16 == 4'd0 && !pause;
 assign cpu_i.cen_n   = c16 == 4'd8 && !pause;
@@ -199,27 +168,20 @@ assign cpu_i.int_n   = int_n;
 assign cpu_i.nmi_n   = 1'b1;
 assign cpu_i.di      = cpu_di;
 
-/////////////////////////////  Game position  /////////////////////////////
-
 wire       flip = (flip_reg ^ ~dsw2[0]) ^ crt_flip;
 wire [8:0] gx = flip ? 9'd255 - hcnt : hcnt;
 wire [8:0] gy = flip ? 9'd307 - vcnt : vcnt;
 wire [8:0] vn = (vcnt == 9'd281) ? 9'd0 : vcnt + 9'd1;
 wire [8:0] gyn = flip ? 9'd307 - vn : vn;
 
-/////////////////////////////  Per-pixel fetch (8 clocks)  /////////////////////////////
-
-// tilemap: x = gx + scroll x (512 wide), y = gy - 26 + scroll y; tile (col, row) at video RAM byte
-// {col[5], row, col[4:0], b}: b 0 = code, b 1 = attr (code bits 9-8 = attr 7-6, flip x = attr 5, colour = attr 4-0)
 wire [8:0] mx = gx + {scrollx_hi[0], scrollx_lo};
 wire [7:0] my = 8'(gy - 9'd26) + scrolly;
 wire [10:0] t_idx = {mx[8], my[7:3], mx[7:3]};
 logic [7:0] t_code, t_attr, t_p0, t_p1, t_p2;
-wire  [9:0] t_tile_now = {vram_qb[7:6], t_code};      // ph2: attr byte arriving
+wire  [9:0] t_tile_now = {vram_qb[7:6], t_code};
 wire  [9:0] t_tile     = {t_attr[7:6], t_code};
 wire  [2:0] t_y        = my[2:0];
 
-// panel: bitmap row = gy - 26, column = gx - 200 (shown at gx 208-255); byte = row * 16 + column / 4 + 1
 wire [7:0] p_row = 8'(gy - 9'd26);
 wire [7:0] p_col = 8'(gx - 9'd200);
 wire       p_on  = gx >= 9'd208 && gx <= 9'd255 && pnl_dis == 8'd0;
@@ -231,10 +193,10 @@ always_comb begin
     case (ph)
         3'd0: vram_ab   = {t_idx, 1'b0};
         3'd1: vram_ab   = {t_idx, 1'b1};
-        3'd2: vid_rom_a = tx_base +           {4'd0, t_tile_now, t_y};      // plane 2 (pen bit 0)
-        3'd3: vid_rom_a = tx_base + 17'h2000 + {4'd0, t_tile, t_y};          // plane 1
-        3'd4: vid_rom_a = tx_base + 17'h4000 + {4'd0, t_tile, t_y};          // plane 0 (pen bit 2)
-        default: ;                                                            // 5, 6, 7, 0, 1: sprite engine
+        3'd2: vid_rom_a = tx_base +           {4'd0, t_tile_now, t_y};
+        3'd3: vid_rom_a = tx_base + 17'h2000 + {4'd0, t_tile, t_y};
+        3'd4: vid_rom_a = tx_base + 17'h4000 + {4'd0, t_tile, t_y};
+        default: ;
     endcase
 end
 wire spr_slot = ph != 3'd2 && ph != 3'd3 && ph != 3'd4;
@@ -253,7 +215,6 @@ always_ff @(posedge clk) begin
     endcase
 end
 
-// colour select (ph6, live sprite / panel data): panel > sprite > tilemap (opaque)
 wire [2:0] txb    = t_attr[5] ? mx[2:0] : 3'd7 - mx[2:0];
 wire [2:0] t_pen  = {t_p0[txb], t_p1[txb], t_p2[txb]};
 wire [7:0] spr_now = gy[0] ? lb_qb1 : lb_qb0;
@@ -279,8 +240,6 @@ always_comb begin
     endcase
 end
 
-// resistor DACs (values match the drawing): tilemap / panel red 470-220, green / blue
-// 1K-470-220; sprites the same with the 470 ohm pull-down per gun
 function automatic [7:0] w3(input [2:0] v);
     case (v) 3'd0: w3 = 8'd0; 3'd1: w3 = 8'd33; 3'd2: w3 = 8'd71; 3'd3: w3 = 8'd104;
              3'd4: w3 = 8'd151; 3'd5: w3 = 8'd184; 3'd6: w3 = 8'd222; default: w3 = 8'd255; endcase
@@ -298,7 +257,7 @@ endfunction
 
 logic [7:0] pal_lo, rgb_r, rgb_g, rgb_b;
 logic       hbl_d, vbl_d, hs_d, vs_d;
-wire  [7:0] pv = (kind_d == K_SPR) ? pal_lo : {pal_q[3:0], pal_lo[3:0]};   // ph0: high nibble PROM arriving
+wire  [7:0] pv = (kind_d == K_SPR) ? pal_lo : {pal_q[3:0], pal_lo[3:0]};
 always_ff @(posedge clk) begin
     if (ph == 3'd6) begin kind_d <= kind; pidx_d <= pidx; end
     if (ph == 3'd7) pal_lo <= pal_q;
@@ -313,11 +272,6 @@ always_ff @(posedge clk) begin
     end
 end
 
-/////////////////////////////  Sprite engine (one line ahead)  /////////////////////////////
-
-// Sprites: offsets 0x5C down to 0x00 (0x00 on top). [0] y (top = 42 + 210 - y), [1] flip y / flip x / bank /
-// colour (5 bits), [2] code (bit 6 cleared; the lower 16x16 half = code + 0x40, swapped when flipped in y), [3] x.
-// 3 planes at 0x8000 (pen bit 2), 0x4000, 0x0000; lookup {colour, pen}; lookup value 0 = transparent.
 typedef enum logic [2:0] {S_IDLE, S_ATTR, S_CHECK, S_FETCH, S_DRAW, S_NEXT} sstate_t;
 sstate_t     ss = S_IDLE;
 logic  [4:0] sk;
@@ -335,7 +289,7 @@ wire [6:0] s_offs = 7'h20 + {(5'd23 - sk), 2'b00};
 assign sram_ab = {2'b00, s_offs} + {6'd0, sa};
 
 wire [9:0] s_sy = 10'd252 - {2'b00, s_y};
-wire [9:0] s_rr = {1'b0, gyn} - s_sy;                                        // 0-31 = on this line
+wire [9:0] s_rr = {1'b0, gyn} - s_sy;
 wire [1:0] sf_half  = sf >= 3'd3 ? 2'd1 : 2'd0;
 wire [1:0] sf_plane = sf >= 3'd3 ? 2'(sf - 3'd3) : 2'(sf);
 wire [16:0] sf_off  = (sf_plane == 2'd0 ? 17'h8000 : sf_plane == 2'd1 ? 17'h4000 : 17'h0000) +

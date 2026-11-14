@@ -1,8 +1,12 @@
 //============================================================================
 //
-//  m6803 - MC6803 (MC6801 without internal ROM) in expanded multiplexed mode, around jt680x
-//  (Jose Tejada, 6801 microcode, unmodified). Copyright (C) 2026 Rodimus
-//  Timer and port behaviour based on MAME m6801 (BSD-3-Clause, Aaron Giles).
+//  m6803 - MC6803 (MC6801 without internal ROM) in expanded multiplexed mode, wrapped around jt680x
+//  (JTCORES, Jose Tejada Gomez, GPL-3.0-or-later; instantiated unmodified, not included in this chip folder).
+//  SPDX-License-Identifier: BSD-3-Clause (this wrapper only; jt680x is GPL-3.0-or-later)
+//  Copyright (C) 2026 Rodimus
+//  Timer and port behaviour based on MAME src/devices/cpu/m6800/m6801.cpp
+//  (license:BSD-3-Clause, copyright-holders: Aaron Giles).
+//  A design that includes jt680x is a combined work under the GPL.
 //
 //  Used by the Irem sound boards (M52-SOUND-C / M62). Addresses outside the on-chip registers (0x00-0x1F) and
 //  RAM (0x80-0xFF) are external (x_cs). Only ports 1 and 2 are modelled; timer = free-running counter with
