@@ -13,14 +13,14 @@ module irem_sound
     input  logic        cmd_wr,
     input  logic  [7:0] cmd,
 
-    output chip_pool_pkg::m6803_i_t cpu_i,
-    input  chip_pool_pkg::m6803_o_t cpu_o,
+    output chip_pool_pkg::m680x_i_t cpu_i,          // MC6803, expanded multiplexed mode 2
+    input  chip_pool_pkg::m680x_o_t cpu_o,
 
     output logic [16:0] rom_a,
     input  logic  [7:0] rom_q,
 
-    output chip_pool_pkg::ay_i_t     [1:0] ay_i,
-    input  chip_pool_pkg::ay_o_t     [1:0] ay_o,
+    output chip_pool_pkg::ay8910_i_t [1:0] ay_i,
+    input  chip_pool_pkg::ay8910_o_t [1:0] ay_o,
     output chip_pool_pkg::msm5205_i_t [1:0] msm_i,
     input  chip_pool_pkg::msm5205_o_t [1:0] msm_o,
 
@@ -28,24 +28,24 @@ module irem_sound
 );
 
 logic [25:0] facc = 26'd0;
-logic        cen_x = 1'b0, cen_x_d = 1'b0;
-logic  [1:0] ediv = 2'd0;
+logic        cen_x = 1'b0;
 wire  [25:0] facc_nx = facc + 26'd3579545;
 always_ff @(posedge clk) begin
     if (facc_nx >= 26'd49152000) begin facc <= facc_nx - 26'd49152000; cen_x <= ~pause; end
     else                         begin facc <= facc_nx;                 cen_x <= 1'b0;   end
-    cen_x_d <= cen_x;
-    if (cen_x) ediv <= ediv + 2'd1;
 end
-wire cen_e = cen_x && ediv == 2'd3;
+// cen_x = the 6803's crystal enables (cen4); the CPU drives E from them. A bus cycle ends on the cen with E high, Q low
+// (the CPU samples data there; address / R/W / x_cs held for the cycle); the AYs run on that E.
+wire bus_end = cen_x & cpu_o.e & ~cpu_o.q;
+wire cen_e   = bus_end;
 
 logic [6:0] mdiv = 7'd0;
 always_ff @(posedge clk) mdiv <= mdiv + 7'd1;
 wire cen_msm = mdiv == 7'd0;
 
-wire [15:0] a  = cpu_o.addr;
+wire [15:0] a  = cpu_o.a;
 wire [15:0] am = large_map ? a : {1'b0, a[14:0]};
-wire        wstb = cen_x_d & cpu_o.wr & cpu_o.x_cs;
+wire        wstb = bus_end & ~cpu_o.rw & cpu_o.x_cs;
 
 wire [15:0] rg_base  = {rom_rgn[7],  rom_rgn[6]};
 wire [15:0] rg_start = {rom_rgn[9],  rom_rgn[8]};
@@ -85,13 +85,15 @@ always_ff @(posedge clk)
     if (msm_step) nmi_cnt <= 6'd63;
     else if (nmi_cnt != 6'd0) nmi_cnt <= nmi_cnt - 6'd1;
 
-wire [7:0] p1 = cpu_o.p1_out;
-wire [4:0] p2 = cpu_o.p2_out;
+// port pins: an output bit drives its pin; an input pin floats to its pull. P1: pulled high (the AY bus). P2: P21
+// pulled up (MAME: 4.7K to +5 V), P20 / P22 low, so the part comes out of reset in mode 2 (multiplexed bus + on-chip
+// RAM, as the board's '373 address latch and RAM use need) #unverified for P20 / P22 / P23 / P24 (no drawing detail)
+localparam [4:0] P2_PULL = 5'b11010;
+wire [7:0] p1 = (cpu_o.p1_out & cpu_o.p1_ddr) | ~cpu_o.p1_ddr;
+wire [4:0] p2 = (cpu_o.p2_out[4:0] & cpu_o.p2_ddr[4:0]) | (P2_PULL & ~cpu_o.p2_ddr[4:0]);
 logic [4:0] p2_d = 5'h1F;
 logic       ay_addr_stb = 1'b0, ay_data_stb = 1'b0;
 logic [1:0] ay_sel_stb = 2'b00;
-logic [3:0] ay_reg[2];
-logic [1:0] iob_out_en = 2'b00;
 always_ff @(posedge clk) begin
     p2_d <= p2;
     ay_addr_stb <= 1'b0;
@@ -100,20 +102,19 @@ always_ff @(posedge clk) begin
         ay_sel_stb  <= p2_d[4:3];
         ay_addr_stb <= p2_d[2];
         ay_data_stb <= ~p2_d[2];
-        for (int n = 0; n < 2; n++) if (p2_d[3 + n]) begin
-            if (p2_d[2])               ay_reg[n] <= p1[3:0];
-            else if (ay_reg[n] == 4'd7) iob_out_en[n] <= p1[7];
-        end
     end
-    if (reset) begin iob_out_en <= 2'b00; ay_reg[0] <= 4'd0; ay_reg[1] <= 4'd0; end
 end
 
 always_comb begin
     for (int n = 0; n < 2; n++) begin
+        ay_i[n].rst    = reset;
         ay_i[n].ce     = cen_e;
+        ay_i[n].sel    = 1'b1;
+        ay_i[n].bc2    = 1'b1;
         ay_i[n].din    = p1;
         ay_i[n].ioa_in = n == 0 ? latch : 8'hFF;
         ay_i[n].iob_in = 8'hFF;
+        ay_i[n].ym = 1'b0;
         if (ay_sel_stb[n] && ay_addr_stb)      {ay_i[n].bdir, ay_i[n].bc1} = 2'b11;
         else if (ay_sel_stb[n] && ay_data_stb) {ay_i[n].bdir, ay_i[n].bc1} = 2'b10;
         else if (p2[3 + n])                    {ay_i[n].bdir, ay_i[n].bc1} = 2'b01;
@@ -124,15 +125,24 @@ end
 wire [7:0] p1_in = p2[3] ? ay_o[0].dout : p2[4] ? ay_o[1].dout : 8'hFF;
 
 // per-field assigns: Quartus 17 rejects this assignment pattern (error 10734)
-assign cpu_i.cen   = cen_x;
-assign cpu_i.irq   = irq;
-assign cpu_i.nmi   = nmi_cnt != 6'd0;
-assign cpu_i.xdin  = (rom_area && rom_in) ? rom_q : 8'hFF;
-assign cpu_i.p1_in = p1_in;
-assign cpu_i.p2_in = 5'd0;
-assign cpu_i.mode  = 3'd0;
+assign cpu_i.reset_n = ~reset;
+assign cpu_i.halt_n  = 1'b1;
+assign cpu_i.mr      = 1'b1;
+assign cpu_i.re      = 1'b1;
+assign cpu_i.irq_n   = ~irq;
+assign cpu_i.nmi_n   = ~(nmi_cnt != 6'd0);
+assign cpu_i.irq2_n  = 1'b1;
+assign cpu_i.is3_n   = 1'b1;
+assign cpu_i.tin     = 1'b0;
+assign cpu_i.cen4    = cen_x;
+assign cpu_i.d       = (rom_area && rom_in) ? rom_q : 8'hFF;
+assign cpu_i.rom_d   = 8'hFF;
+assign cpu_i.p1_in   = p1_in;
+assign cpu_i.p2_in   = {3'b000, p2};
+assign cpu_i.p3_in   = 8'h00;  assign cpu_i.p4_in = 8'h00;  assign cpu_i.p5_in = 8'h00;
+assign cpu_i.p6_in   = 8'h00;  assign cpu_i.p7_in = 8'h00;
 
-wire [7:0] iob = iob_out_en[0] ? ay_o[0].iob_out : 8'hFF;
+wire [7:0] iob = ay_o[0].iob_out;      // 0xFF while port B is an input
 wire [1:0] idx0 = msm_mame_map ? iob[3:2] : iob[2:1];
 wire       b4_0 = msm_mame_map ? iob[4]   : iob[3];
 wire       rst0 = iob[0];
@@ -156,11 +166,6 @@ assign msm_i[1].step = msm_step & large_map;
 assign msm_i[1].rst  = rst1 | reset | ~large_map;
 assign msm_i[1].data = b4_1 ? msm_d1 : {msm_d1[2:0], 1'b0};
 
-function automatic [3:0] ay_step(input [7:0] lin);
-    ay_step = 4'(lin >= 8'd1)  + 4'(lin >= 8'd2)  + 4'(lin >= 8'd3)  + 4'(lin >= 8'd4)   + 4'(lin >= 8'd6)   +
-              4'(lin >= 8'd9)  + 4'(lin >= 8'd13) + 4'(lin >= 8'd18) + 4'(lin >= 8'd26)  + 4'(lin >= 8'd37)  +
-              4'(lin >= 8'd53) + 4'(lin >= 8'd75) + 4'(lin >= 8'd107) + 4'(lin >= 8'd151) + 4'(lin >= 8'd214);
-endfunction
 function automatic [12:0] ay_g(input [3:0] s);
     case (s)
         4'd0:  ay_g = 13'd627;   4'd1:  ay_g = 13'd664;   4'd2:  ay_g = 13'd676;   4'd3:  ay_g = 13'd691;
@@ -182,8 +187,8 @@ always_ff @(posedge clk) begin
     sub  <= sub + 6'd1;
     tick <= 1'b0;
     if (sub == 6'd0) begin
-        num <= 17'(ay_g(ay_step(ay_o[0].a))) + 17'(ay_g(ay_step(ay_o[0].b))) + 17'(ay_g(ay_step(ay_o[0].c))) +
-               17'(ay_g(ay_step(ay_o[1].a))) + 17'(ay_g(ay_step(ay_o[1].b))) + 17'(ay_g(ay_step(ay_o[1].c)));
+        num <= 17'(ay_g(ay_o[0].ch_idx[0+:4])) + 17'(ay_g(ay_o[0].ch_idx[5+:4])) + 17'(ay_g(ay_o[0].ch_idx[10+:4])) +
+               17'(ay_g(ay_o[1].ch_idx[0+:4])) + 17'(ay_g(ay_o[1].ch_idx[5+:4])) + 17'(ay_g(ay_o[1].ch_idx[10+:4]));
     end else if (sub == 6'd1) begin
         den <= num + AY_GL;
         rem <= num;

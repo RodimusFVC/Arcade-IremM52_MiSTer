@@ -65,35 +65,34 @@ assign z80pa_0_o.a = z80pa_0_a;           assign z80pa_0_o.dout = z80pa_0_do;
 assign z80pa_0_o.m1_n = z80pa_0_m1_n;     assign z80pa_0_o.mreq_n = z80pa_0_mreq_n; assign z80pa_0_o.iorq_n = z80pa_0_iorq_n;
 assign z80pa_0_o.rd_n = z80pa_0_rd_n;     assign z80pa_0_o.wr_n = z80pa_0_wr_n;     assign z80pa_0_o.rfsh_n = z80pa_0_rfsh_n;
 
-chip_pool_pkg::m6803_i_t m6803_0_i;
-chip_pool_pkg::m6803_o_t m6803_0_o;
-
-m6803 m6803_0
+// m6803_0: sound CPU, MC6803 (chips-repo m6800sv, MODEL "MC6803")
+chip_pool_pkg::m680x_i_t m6803_0_i;
+chip_pool_pkg::m680x_o_t m6803_0_o;
+logic [10:0] m6803_0_rom_a;
+m6800sv #(.MODEL("MC6803")) m6803_0
 (
-    .rst(reset), .clk(clk), .cen(m6803_0_i.cen), .irq(m6803_0_i.irq), .nmi(m6803_0_i.nmi),
-    .addr(m6803_0_o.addr), .dout(m6803_0_o.dout), .wr(m6803_0_o.wr), .x_cs(m6803_0_o.x_cs), .xdin(m6803_0_i.xdin),
-    .p1_in(m6803_0_i.p1_in), .p1_out(m6803_0_o.p1_out), .p2_in(m6803_0_i.p2_in), .p2_out(m6803_0_o.p2_out),
-    .mode(m6803_0_i.mode)
+    .clk(clk), .cen4(m6803_0_i.cen4), .reset_n(m6803_0_i.reset_n), .halt_n(m6803_0_i.halt_n),
+    .mr(m6803_0_i.mr), .re(m6803_0_i.re), .irq_n(m6803_0_i.irq_n), .nmi_n(m6803_0_i.nmi_n), .d(m6803_0_i.d),
+    .a(m6803_0_o.a), .dout(m6803_0_o.dout), .rw(m6803_0_o.rw), .vma(m6803_0_o.vma), .ba(m6803_0_o.ba),
+    .e(m6803_0_o.e), .q(m6803_0_o.q), .x_cs(m6803_0_o.x_cs), .rom_a(m6803_0_rom_a), .rom_d(m6803_0_i.rom_d),
+    .p1_in(m6803_0_i.p1_in), .p2_in(m6803_0_i.p2_in[4:0]), .p3_in(m6803_0_i.p3_in), .p4_in(m6803_0_i.p4_in),
+    .is3_n(m6803_0_i.is3_n), .p1_out(m6803_0_o.p1_out), .p1_ddr(m6803_0_o.p1_ddr),
+    .p2_out(m6803_0_o.p2_out[4:0]), .p2_ddr(m6803_0_o.p2_ddr[4:0]), .p3_out(m6803_0_o.p3_out),
+    .p3_ddr(m6803_0_o.p3_ddr), .p4_out(m6803_0_o.p4_out), .p4_ddr(m6803_0_o.p4_ddr), .os3_n(m6803_0_o.os3_n),
+    .mode()
 );
+assign m6803_0_o.rom_a = {3'b000, m6803_0_rom_a};
+assign m6803_0_o.p2_out[7:5] = 3'b000;  assign m6803_0_o.p2_ddr[7:5] = 3'b000;
+assign m6803_0_o.p5_out = 8'h00;  assign m6803_0_o.p6_out = 8'h00;  assign m6803_0_o.p7_out = 8'h00;
+assign m6803_0_o.p5_ddr = 8'h00;  assign m6803_0_o.p6_ddr = 8'h00;  assign m6803_0_o.p7_ddr = 8'h00;
 
-chip_pool_pkg::ay_i_t [1:0] ay_i;
-chip_pool_pkg::ay_o_t [1:0] ay_o;
+chip_pool_pkg::ay8910_i_t [1:0] ay_i;
+chip_pool_pkg::ay8910_o_t [1:0] ay_o;
 
-genvar ai;
-generate
-    for (ai = 0; ai < 2; ai = ai + 1) begin : g_ay
-        wire [7:0] dout, a, b, c, iob;
-        wire [9:0] snd;
-        jt49_bus ay
-        (
-            .rst_n(~reset), .clk(clk), .clk_en(ay_i[ai].ce), .bdir(ay_i[ai].bdir), .bc1(ay_i[ai].bc1), .din(ay_i[ai].din),
-            .sel(1'b1), .dout(dout), .sound(snd), .A(a), .B(b), .C(c), .sample(),
-            .IOA_in(ay_i[ai].ioa_in), .IOA_out(), .IOB_in(ay_i[ai].iob_in), .IOB_out(iob)
-        );
-        assign ay_o[ai].dout = dout; assign ay_o[ai].a = a; assign ay_o[ai].b = b; assign ay_o[ai].c = c;
-        assign ay_o[ai].iob_out = iob; assign ay_o[ai].sound = snd;
-    end
-endgenerate
+// ay_0 = 45M AY-3-8910 (port A read = sound latch, port B write = MSM5205 control), ay_1 = 45L (port A write = drum triggers).
+// Default tables (legacy output, 1K loads): the board applies its own 470 ohm load curve to ch_idx
+ay8910sv_fleet #(.PORTA_PINS(1'b1)) ay_0 (.clk(clk), .i(ay_i[0]), .o(ay_o[0]));
+ay8910sv_fleet                      ay_1 (.clk(clk), .i(ay_i[1]), .o(ay_o[1]));
 
 chip_pool_pkg::msm5205_i_t [1:0] msm5205_i;
 chip_pool_pkg::msm5205_o_t [1:0] msm5205_o;
