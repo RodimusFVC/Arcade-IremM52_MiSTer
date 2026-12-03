@@ -86,7 +86,7 @@ always_ff @(posedge clk)
     else if (nmi_cnt != 6'd0) nmi_cnt <= nmi_cnt - 6'd1;
 
 // port pins: an output bit drives its pin; an input pin floats to its pull. P1: pulled high (the AY bus). P2: P21
-// pulled up (MAME: 4.7K to +5 V), P20 / P22 low, so the part comes out of reset in mode 2 (multiplexed bus + on-chip
+// pulled up (4.7K to +5 V), P20 / P22 low, so the part comes out of reset in mode 2 (multiplexed bus + on-chip
 // RAM, as the board's '373 address latch and RAM use need) #unverified for P20 / P22 / P23 / P24 (no drawing detail)
 localparam [4:0] P2_PULL = 5'b11010;
 wire [7:0] p1 = (cpu_o.p1_out & cpu_o.p1_ddr) | ~cpu_o.p1_ddr;
