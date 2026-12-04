@@ -7,6 +7,7 @@ module irem_sound
     input  logic        reset,
     input  logic        pause,
     input  logic        large_map,
+    input  logic        m62_map,           // M62: ROM 4000-FFFF, IRQ ack / ADPCM 1 / 2 at a & 0803 = 0800 / 0801 / 0802
     input  logic        msm_mame_map,
     input  logic [47:0][7:0] rom_rgn,       // ROM region table (slot 1 = sound CPU)
 
@@ -16,7 +17,7 @@ module irem_sound
     output chip_pool_pkg::m680x_i_t cpu_i,          // MC6803, expanded multiplexed mode 2
     input  chip_pool_pkg::m680x_o_t cpu_o,
 
-    output logic [16:0] rom_a,
+    output logic [17:0] rom_a,
     input  logic  [7:0] rom_q,
 
     output chip_pool_pkg::ay8910_i_t [1:0] ay_i,
@@ -44,19 +45,20 @@ always_ff @(posedge clk) mdiv <= mdiv + 7'd1;
 wire cen_msm = mdiv == 7'd0;
 
 wire [15:0] a  = cpu_o.a;
-wire [15:0] am = large_map ? a : {1'b0, a[14:0]};
+wire        big = large_map | m62_map;
+wire [15:0] am = big ? a : {1'b0, a[14:0]};
 wire        wstb = bus_end & ~cpu_o.rw & cpu_o.x_cs;
 
 wire [15:0] rg_base  = {rom_rgn[7],  rom_rgn[6]};
 wire [15:0] rg_start = {rom_rgn[9],  rom_rgn[8]};
 wire [15:0] rg_len   = {rom_rgn[11], rom_rgn[10]};
-wire        rom_area = large_map ? a[15:14] != 2'b00 : am[14:13] != 2'b00;
+wire        rom_area = big ? a[15:14] != 2'b00 : am[14:13] != 2'b00;
 wire [16:0] rom_off  = {1'b0, am} - {1'b0, rg_start[7:0], 8'h00};
 wire        rom_in   = !rom_off[16] && rom_off < {1'b0, rg_len[7:0], 8'h00};
-assign rom_a = {rg_base[8:0], 8'h00} + rom_off;
+assign rom_a = {rg_base[9:0], 8'h00} + {1'b0, rom_off};
 
-wire msm_area = large_map ? a[15:13] == 3'b000 : am[14:12] == 3'b000;
-wire ack_area = large_map ? a[15:13] == 3'b001 : am[14:12] == 3'b001;
+wire msm_area = m62_map ? a[11] && a[1:0] != 2'b00 : large_map ? a[15:13] == 3'b000 : am[14:12] == 3'b000;
+wire ack_area = m62_map ? a[11] && a[1:0] == 2'b00 : large_map ? a[15:13] == 3'b001 : am[14:12] == 3'b001;
 
 logic [7:0] latch = 8'd0;
 logic       irq   = 1'b1;
@@ -162,8 +164,8 @@ assign msm_i[0].step = msm_step;
 assign msm_i[0].rst  = rst0 | reset;
 assign msm_i[0].data = b4_0 ? msm_d0 : {msm_d0[2:0], 1'b0};
 wire b4_1 = iob[4];
-assign msm_i[1].step = msm_step & large_map;
-assign msm_i[1].rst  = rst1 | reset | ~large_map;
+assign msm_i[1].step = msm_step & big;
+assign msm_i[1].rst  = rst1 | reset | ~big;
 assign msm_i[1].data = b4_1 ? msm_d1 : {msm_d1[2:0], 1'b0};
 
 function automatic [12:0] ay_g(input [3:0] s);
@@ -226,7 +228,7 @@ always_ff @(posedge clk) begin
     end else begin
         if (tick) begin
             st <= 6'd0;
-            x  <= large_map ? (32'($signed(msm_o[0].signal)) + 32'($signed(msm_o[1].signal))) <<< 11
+            x  <= big ? (32'($signed(msm_o[0].signal)) + 32'($signed(msm_o[1].signal))) <<< 11
                             : 32'($signed(msm_o[0].signal)) <<< 12;
         end else if (st != 6'd63) st <= st + 6'd1;
         case (st)

@@ -2,12 +2,17 @@ set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
 
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/chip_pool_pkg.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_pool_pkg.sv
-set_global_assignment -name SYSTEMVERILOG_FILE Arcade-Irem1.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/irem1_dispatcher.sv
+set_global_assignment -name SYSTEMVERILOG_FILE Arcade-IremM52.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/iremm52_dispatcher.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/m52/m52_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/m58/m58_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/trav/trav_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/m57/m57_board.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/m62/bkungfu_mcu.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/m62/m62_board.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/spartanxtec/spartanxtec_board.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/m63/m63_board.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/olibochu/olibochu_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/irem_sound/irem_sound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/msm5205/msm5205.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/art/artwork.sv
@@ -18,14 +23,21 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/art/inflate.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/t80sv/t80sv_all.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/m6800sv/m6800sv_seq_6800.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/m6800sv/m6800sv_seq_6801.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/m6800sv/m6800sv_seq_6301.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/m6800sv/m6800sv_mcu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/m6800sv/m6800sv_core.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/m6800sv/m6800sv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/ay8910sv/ay8910sv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/ay8910sv/ay8910sv_fleet.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/t48sv/t48sv_all.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/t48sv/t48sv_mcs48_pool.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/hc55516/hc55516.sv
 
 set_global_assignment -name VERILOG_FILE rtl/mister_custom/pause.v
 set_global_assignment -name VERILOG_FILE rtl/mister_custom/hiscore.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister_custom/controllers.sv
 
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/dpram_dc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/ddr_rom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/ddr_arb.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/rom_rows.sv

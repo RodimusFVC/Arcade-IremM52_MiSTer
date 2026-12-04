@@ -1,0 +1,22 @@
+{
+	"system" : {
+		"platform" : "linux64",
+		"os_name" : "\\S{PRETTY_NAME} \\r",
+		"os_version" : ""
+	},
+	"error" : {
+		"executable" : "quartus_map",
+		"comment" : "not_applicable",
+		"error_message" : "Segment Violation at 0xc",
+		"source_file" : "unknown",
+		"line" : "0",
+		"stack_trace" : "\t0x7fa74796280b: db_cdb_sgate + 0x16280b (_ZN18CDB_SGATE_OPERATOR8get_portE18CDB_OPER_PORT_TYPE + 0x1b)\n\t0x7fa778823aa3: synth_infer + 0x23aa3 (_ZN17OPT_RAM_INFERENCE15create_ram_bitsEP14CDB_SGATE_NODEbP15QTL_BOOL_VECTORR27OPT_RAM_POTENTIAL_CANDIDATE + 0x253)\n\t0x7fa77882f468: synth_infer + 0x2f468 (_ZN17OPT_RAM_INFERENCE38convert_synchronous_ram_sgate_to_nodesEP25CDB_SGATE_SYNCHRONOUS_RAM + 0x758)\n\t0x7fa77882fca9: synth_infer + 0x2fca9 (_ZN17OPT_RAM_INFERENCE17convert_ram_nodesEP20BASEX_ELABORATE_INFOP17CDB_SGATE_NETLISTP10CMP_FACADEP19CDB_SGATE_HIERARCHYP15RTL_FAMILY_INFOb + 0x159)\n\t0x7fa77a177a9d: synth_opt + 0x177a9d (_ZN10RTL_SCRIPT16call_ram_rom_fnsEPKcS1_S1_ + 0x1cd)\n\t0x7fa77a17834c: synth_opt + 0x17834c (_ZN10RTL_SCRIPT19call_named_functionEPKcS1_S1_iii + 0x42c)\n\t0x7fa77a17b0ca: synth_opt + 0x17b0ca (_ZN10RTL_SCRIPT14process_scriptEP17CDB_SGATE_NETLISTP19CDB_SGATE_HIERARCHYP20BASEX_ELABORATE_INFOP10CMP_FACADE15RTL_SCRIPT_ENUMPA3_PKciP15RTL_SCRIPT_STEPSE_ + 0x5ca)\n\t0x7fa77a1915ef: synth_opt + 0x1915ef (_ZN8RTL_ROOT30process_parallel_helper_scriptEP10CMP_FACADEP20BASEX_ELABORATE_INFOiiP14THR_NAMED_PIPES5_ + 0x14f)\n\t0x7fa78058060a: synth_sgn + 0x18060a (_Z11sgn_run_rtlP10CMP_FACADEiiP14THR_NAMED_PIPES2_ + 0x1aa)\n\t   0x41c55f: quartus_map + 0x1c55f (_Z16qsyn_execute_sgnP10CMP_FACADERSt6vectorISsSaISsEERKSsP14THR_NAMED_PIPES8_ + 0x2ff)\n\t   0x437d61: quartus_map + 0x37d61 (_ZN14QSYN_FRAMEWORK12execute_coreEP14THR_NAMED_PIPES1_ + 0x231)\n\t   0x43bf06: quartus_map + 0x3bf06 (_ZN14QSYN_FRAMEWORK7executeEv + 0xe66)\n\t0x7fa76281c494: comp_qexe + 0x1c494 (_Z18qexe_standard_mainP14QEXE_FRAMEWORKPPK22QEXE_OPTION_DEFINITIONiPPKc + 0x5c1)\n\t   0x43025c: quartus_map + 0x3025c (_Z9qsyn_mainiPPKc + 0x13c)\n\t0x7fa736a40720: ccl_msg + 0x40720 (_Z15msg_main_threadPv + 0x10)\n\t0x7fa731c0602c: ccl_thr + 0x602c (thr_final_wrapper + 0xc)\n\t0x7fa736a407df: ccl_msg + 0x407df (_Z18msg_thread_wrapperPFPvS_ES_ + 0x62)\n\t0x7fa73280a559: ccl_mem + 0xa559 (_Z18mem_thread_wrapperPFPvS_ES_ + 0x99)\n\t0x7fa732408f92: ccl_err + 0x8f92 (_Z18err_thread_wrapperPFPvS_ES_ + 0x27)\n\t0x7fa731c063f2: ccl_thr + 0x63f2 (thr_thread_wrapper + 0x15)\n\t0x7fa736a427e2: ccl_msg + 0x427e2 (_Z12msg_exe_mainiPPKcPFiiS1_E + 0xa3)\n\t0x7fa72bc27781: c.so.6 + 0x27781\n\t0x7fa72bc278b9: c.so.6 + 0x278b9 (__libc_start_main + 0x89)\n\t   0x415545: quartus_map + 0x15545\n",
+		"subsystem" : "unknown"
+	},
+	"quartus" : {
+		"quartus_bits" : "64",
+		"version" : "17.0.2",
+		"build" : "602",
+		"edition" : "Lite Edition"
+	}
+}

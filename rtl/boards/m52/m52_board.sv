@@ -23,8 +23,20 @@ module m52_board
 
     output logic [16:0] cpu_rom_a,
     input  logic  [7:0] cpu_rom_q,
-    output logic [16:0] vid_rom_a,
-    input  logic  [7:0] vid_rom_q,
+    output logic  [1:0] gr_req,             // DDR3 rows (index-0 image): 0 layers, 1 sprites
+    output logic [1:0][24:0] gr_addr,
+    input  logic  [1:0] gr_gnt,
+    input  logic  [1:0] gr_rdy,
+    input  logic [63:0] gr_q,
+    output logic  [8:0] tb_aa,              // layer line buffers, drawn a line ahead: tb {text colour 5-0, text pen},
+    output logic  [7:0] tb_da,              // tx {city, text colour 6, bg 1/2 pen, bg 0 pen}
+    output logic  [7:0] tx_da,
+    output logic  [1:0] tb_wa,
+    output logic  [8:0] tb_ab,
+    input  logic  [7:0] tb_qb0,
+    input  logic  [7:0] tb_qb1,
+    input  logic  [7:0] tx_qb0,
+    input  logic  [7:0] tx_qb1,
     output logic [11:0] pal_a,
     input  logic  [7:0] pal_q,
     output logic [11:0] clut_a,
@@ -35,6 +47,8 @@ module m52_board
     output logic [11:0] vram_ab,                                                     input logic [7:0] vram_qb,
     output logic  [8:0] sram_aa,  output logic [7:0] sram_da, output logic sram_wa,
     output logic  [8:0] sram_ab,                                                     input logic [7:0] sram_qb,
+    output logic [11:0] xram_aa,  output logic [7:0] xram_da, output logic xram_wa,  input logic [7:0] xram_qa,
+    output logic [11:0] xram_ab,                                                     input logic [7:0] xram_qb,
     output logic  [8:0] lb_aa,    output logic [7:0] lb_da,   output logic [1:0] lb_wa,
     output logic  [8:0] lb_ab,                                output logic [1:0] lb_wb,
     input  logic  [7:0] lb_qb0,   input  logic [7:0] lb_qb1,
@@ -188,53 +202,17 @@ wire [8:0] gy = flip ? vtop + vbot - vcnt : vcnt;
 wire [8:0] vn = (vcnt == 9'd281) ? 9'd0 : vcnt + 9'd1;
 wire [8:0] gyn = flip ? vtop + vbot - vn : vn;
 
-wire [7:0] ty   = 8'(gy - 9'd16);
-wire       band = alpha1v ? ty[7:6] != 2'd0 : ty[7:6] == 2'd3;
-wire [7:0] tx   = 8'(gx + 9'd128) - (band ? scroll : 8'd0);
-logic [7:0] t_vid, t_col, t_lsb, t_msb, b0_byte, b12_byte, spr_px;
-wire  [8:0] t_code_now = {vram_qb[7], t_vid};
-wire  [8:0] t_code     = {t_col[7], t_vid};
+wire [7:0] ty = 8'(gy - 9'd16);
 
-wire [7:0] b0x = 8'(gx - 9'd124 - {1'b0, bgxpos1});
-wire [9:0] b0y = 10'({1'b0, gy} - 10'd16 - {2'b00, bgypos1});
-wire [7:0] b1x = 8'(gx - 9'd124 - {1'b0, bgxpos0});
-wire [9:0] b1y = 10'({1'b0, gy} - 10'd16 - {2'b00, bgypos0});
-wire       city = bgctrl[1];
-wire [16:0] b12_base = city ? bg2_base : bg1_base;
+// ---- layers, one line ahead: 16 DDR3 rows of background bytes (64 per layer, kept in pool xram 0-127), then a walker steps the next line's
+// pixels (screen x 136-375) fetching each new text tile's two plane bytes; the consumer writes text pen / colour and
+// both background pens per screen x into the line buffers of that line ----
+wire       r_go = ce_pix && hcnt == 9'd383;
+logic      r_par = 1'b0;
+logic [8:0] r_gy = 9'd0;
+logic      r_go_d = 1'b0;                   // one clock after r_go vcnt has stepped: vn / gyn = the line after the next
+always_ff @(posedge clk) begin r_go_d <= r_go; if (r_go_d) begin r_par <= vn[0]; r_gy <= gyn; end end
 
-always_comb begin
-    vram_ab   = {2'b00, ty[7:3], tx[7:3]};
-    vid_rom_a = spr_rom_a;
-    case (ph)
-        3'd0: vram_ab   = {2'b00, ty[7:3], tx[7:3]};
-        3'd1: vram_ab   = {2'b01, ty[7:3], tx[7:3]};
-        3'd2: vid_rom_a = tx_base + {5'd0, t_code_now, ty[2:0]};
-        3'd3: vid_rom_a = tx_base + 17'h1000 + {5'd0, t_code, ty[2:0]};
-        3'd4: vid_rom_a = bg0_base + {4'd0, b0y[6:0], b0x[7:2]};
-        3'd5: vid_rom_a = b12_base + {4'd0, b1y[6:0], b1x[7:2]};
-        default: ;
-    endcase
-end
-wire spr_slot = ph == 3'd6 || ph == 3'd7 || ph == 3'd0 || ph == 3'd1;
-
-assign lb_ab = gx;
-assign lb_wb = (ph == 3'd6) ? (gy[0] ? 2'b10 : 2'b01) : 2'b00;
-
-always_ff @(posedge clk) begin
-    case (ph)
-        3'd1: t_vid <= vram_qb;
-        3'd2: t_col <= vram_qb;
-        3'd3: t_lsb <= vid_rom_q;
-        3'd4: t_msb <= vid_rom_q;
-        3'd5: b0_byte <= vid_rom_q;
-        3'd6: begin b12_byte <= vid_rom_q; spr_px <= gy[0] ? lb_qb1 : lb_qb0; end
-        default: ;
-    endcase
-end
-
-wire [2:0] txb  = 3'd7 - tx[2:0];
-wire [1:0] t_pen = {t_msb[txb], t_lsb[txb]};
-wire       t_opq = t_pen != 2'd0 || ty < 8'd56;
 function automatic [1:0] bg_pen(input [7:0] byte_, input [1:0] x, input [9:0] y, input [16:0] len, input fill);
     if (y[9])                 bg_pen = 2'd0;
     else if (y < 10'd128)     bg_pen = ({4'd0, y[6:0], 6'd0} < len) ? {byte_[3'd3 - {1'b0, x}], byte_[3'd7 - {1'b0, x}]}
@@ -242,16 +220,186 @@ function automatic [1:0] bg_pen(input [7:0] byte_, input [1:0] x, input [9:0] y,
     else if (y < 10'd256)     bg_pen = fill ? 2'd3 : 2'd0;
     else                      bg_pen = 2'd0;
 endfunction
-wire [1:0] b0_pen  = bgctrl[5] || bgctrl[4] ? 2'd0 : bg_pen(b0_byte, b0x[1:0], b0y, bg0_len, ~alpha1v);
-wire       b12_on  = !bgctrl[5] && (!bgctrl[1] || !bgctrl[2]);
-wire [1:0] b12_pen = b12_on ? bg_pen(b12_byte, b1x[1:0], b1y, city ? bg2_len : bg1_len, ~alpha1v) : 2'd0;
+
+typedef enum logic [3:0] {W_IDLE, W_PRE, W_INIT, W_BG, W_PIX, W_CODE, W_ATTR, W_META, W_REQ} wstate_t;
+wstate_t    ws = W_IDLE;
+logic [8:0] w_hx;
+logic [7:0] w_ty, w_scroll, w_bgx0, w_bgx1, w_bgctrl;
+logic [9:0] w_b0y, w_b1y;
+logic [9:0] w_last;
+logic       w_first;
+logic [7:0] w_vid;
+logic [8:0] w_code;
+logic [1:0] w_p;
+logic [4:0] w_bk;                           // background row requests issued
+logic [4:0] w_got = 5'd0;                   // background rows stored (16 = all)
+logic [63:0] w_row;                         // background row being written out to xram
+logic [3:0] w_wn = 4'd0;                    // bytes of w_row left to write
+logic       w_wait_g = 1'b0;
+logic [3:0] w_tiles = 4'd0;
+wire  [8:0] w_gx   = flip ? 9'd511 - w_hx : w_hx;
+wire        w_band = alpha1v ? w_ty[7:6] != 2'd0 : w_ty[7:6] == 2'd3;
+wire  [7:0] w_tx   = 8'(w_gx + 9'd128) - (w_band ? w_scroll : 8'd0);
+wire  [9:0] w_idx  = {w_ty[7:3], w_tx[7:3]};
+wire  [2:0] w_txb  = 3'd7 - w_tx[2:0];
+wire        w_city = w_bgctrl[1];
+assign vram_ab = {1'b0, ws == W_ATTR, w_idx};
+
+logic [3:0] pf [32];                        // pixel FIFO {new tile, bit}
+logic [4:0] pf_wp = 5'd0, pf_rp = 5'd0;
+logic [5:0] pf_n = 6'd0;
+logic [7:0] bq [32];                        // text plane bytes, lsb then msb
+logic [4:0] bq_wp = 5'd0, bq_rp = 5'd0;
+logic [5:0] bq_n = 6'd0;
+logic [6:0] mq [16];                        // text colours
+logic [3:0] mq_wp = 4'd0, mq_rp = 4'd0;
+logic [4:0] mq_n = 5'd0;
+
+wire        pf_room = pf_n < 6'd30;
+wire        w_push  = (ws == W_PIX && pf_room && !w_first && w_idx == w_last) || (ws == W_REQ && w_p == 2'd2 && !w_wait_g && !gr_req[0]);
+wire        w_new   = ws == W_REQ;
+wire [16:0] w_bga   = w_bk[3] ? (w_city ? bg2_base : bg1_base) + {4'd0, w_b1y[6:0], w_bk[2:0], 3'd0}
+                              : bg0_base + {4'd0, w_b0y[6:0], w_bk[2:0], 3'd0};
+wire [16:0] w_txa   = tx_base + (w_p[0] ? 17'h1000 : 17'h0000) + {5'd0, w_code, w_ty[2:0]};
+
+logic [8:0] c_hx;
+logic [7:0] c_lsb, c_msb;
+logic [6:0] c_col;
+wire  [3:0] c_e    = pf[pf_rp];
+wire        c_go   = w_got == 5'd16 && pf_n != 6'd0 && c_hx <= 9'd375 &&
+                     (!c_e[3] || (bq_n >= 6'd2 && mq_n != 5'd0));
+wire  [7:0] c_l    = c_e[3] ? bq[bq_rp] : c_lsb;
+wire  [7:0] c_m    = c_e[3] ? bq[5'(bq_rp + 5'd1)] : c_msb;
+wire  [6:0] c_cc   = c_e[3] ? mq[mq_rp] : c_col;
+wire        c_pop2 = c_go && c_e[3];
+wire  [8:0] c_gx   = flip ? 9'd511 - c_hx : c_hx;
+wire  [7:0] c_b0x  = 8'(c_gx - 9'd124 - {1'b0, w_bgx1});
+wire  [7:0] c_b1x  = 8'(c_gx - 9'd124 - {1'b0, w_bgx0});
+assign xram_aa = w_wn != 4'd0 ? {5'd0, w_got[3], w_got[2:0], 3'(4'd8 - w_wn)} : {5'd0, 1'b0, c_b0x[7:2]};
+assign xram_da = w_row[{3'(4'd8 - w_wn), 3'b000} +: 8];
+assign xram_wa = w_wn != 4'd0;
+assign xram_ab = {5'd0, 1'b1, c_b1x[7:2]};
+logic       s1_go;
+logic [8:0] s1_hx;
+logic [1:0] s1_tpen, s1_b0x, s1_b1x;
+logic [6:0] s1_col;
+wire  [1:0] c_b0p  = w_bgctrl[5] || w_bgctrl[4] ? 2'd0 : bg_pen(xram_qa, s1_b0x, w_b0y, bg0_len, ~alpha1v);
+wire        c_b12on = !w_bgctrl[5] && (!w_bgctrl[1] || !w_bgctrl[2]);
+wire  [1:0] c_b12p = c_b12on ? bg_pen(xram_qb, s1_b1x, w_b1y, w_city ? bg2_len : bg1_len, ~alpha1v) : 2'd0;
+always_ff @(posedge clk) begin
+    s1_go   <= c_go && !r_go;
+    s1_hx   <= c_hx;
+    s1_tpen <= {c_m[c_e[2:0]], c_l[c_e[2:0]]};
+    s1_col  <= c_cc;
+    s1_b0x  <= c_b0x[1:0];
+    s1_b1x  <= c_b1x[1:0];
+end
+assign tb_aa = s1_hx;
+assign tb_da = {s1_col[5:0], s1_tpen};
+assign tx_da = {2'b00, w_city, s1_col[6], c_b12p, c_b0p};
+assign tb_wa = s1_go ? (r_par ? 2'b10 : 2'b01) : 2'b00;
+
+always_ff @(posedge clk) begin
+    gr_req[0] <= 1'b0;
+    if (gr_gnt[0]) w_wait_g <= 1'b0;
+    if (w_wn != 4'd0) begin                     // background row: one byte a clock into xram
+        w_wn <= w_wn - 4'd1;
+        if (w_wn == 4'd1) w_got <= w_got + 5'd1;
+    end
+    if (gr_rdy[0]) begin
+        if (w_got < 5'd16) begin w_row <= gr_q; w_wn <= 4'd8; end
+        else begin bq[bq_wp] <= gr_q[{w_ty[2:0], 3'b000} +: 8];  bq_wp <= bq_wp + 5'd1; end
+    end
+    bq_n <= bq_n + {5'd0, gr_rdy[0] && w_got == 5'd16} - (c_pop2 ? 6'd2 : 6'd0);
+    if (c_pop2) begin bq_rp <= bq_rp + 5'd2; mq_rp <= mq_rp + 4'd1; end
+    if (w_push) begin pf[pf_wp] <= {w_new, w_txb}; pf_wp <= pf_wp + 5'd1; end
+    if (c_go) pf_rp <= pf_rp + 5'd1;
+    pf_n <= pf_n + {5'd0, w_push} - {5'd0, c_go};
+    if (c_go) begin
+        c_hx <= c_hx + 9'd1;
+        if (c_e[3]) begin c_lsb <= c_l; c_msb <= c_m; c_col <= c_cc; end
+    end
+    w_tiles <= w_tiles + {3'd0, ws == W_META} - {3'd0, c_pop2};
+    if (!r_go) mq_n <= mq_n + {4'd0, ws == W_META} - {4'd0, c_pop2};
+    if (reset) begin
+        ws <= W_IDLE;  w_wait_g <= 1'b0;
+    end else if (r_go) begin
+        ws <= W_PRE;
+        pf_wp <= 5'd0;  pf_rp <= 5'd0;  pf_n <= 6'd0;  bq_wp <= 5'd0;  bq_rp <= 5'd0;  bq_n <= 6'd0;
+        mq_wp <= 4'd0;  mq_rp <= 4'd0;  mq_n <= 5'd0;  w_tiles <= 4'd0;  w_got <= 5'd0;  w_wn <= 4'd0;  c_hx <= 9'd136;
+    end else case (ws)
+        W_IDLE: ;
+        W_PRE:  ws <= W_INIT;                   // r_par / r_gy latch this clock
+        W_INIT: begin
+            w_hx <= 9'd136;  w_first <= 1'b1;  w_bk <= 5'd0;
+            w_ty <= 8'(r_gy - 9'd16);
+            w_scroll <= scroll;  w_bgx0 <= bgxpos0;  w_bgx1 <= bgxpos1;  w_bgctrl <= bgctrl;
+            w_b0y <= 10'({1'b0, r_gy} - 10'd16 - {2'b00, bgypos1});
+            w_b1y <= 10'({1'b0, r_gy} - 10'd16 - {2'b00, bgypos0});
+            ws <= W_BG;
+        end
+        W_BG: if (!w_wait_g && !gr_req[0] && w_got == w_bk) begin   // one row at a time: the previous one is stored
+            if (w_bk == 5'd16) ws <= W_PIX;
+            else begin
+                gr_req[0]  <= 1'b1;
+                gr_addr[0] <= {8'd0, w_bga};
+                w_wait_g   <= 1'b1;
+                w_bk <= w_bk + 5'd1;
+            end
+        end
+        W_PIX: if (pf_room) begin
+            if (w_first || w_idx != w_last) begin
+                if (w_tiles < 4'd8 && mq_n < 5'd15) ws <= W_CODE;
+            end else begin
+                if (w_hx == 9'd375) ws <= W_IDLE;
+                w_hx <= w_hx + 9'd1;
+            end
+        end
+        W_CODE: ws <= W_ATTR;
+        W_ATTR: begin w_vid <= vram_qb; ws <= W_META; end
+        W_META: begin
+            w_code <= {vram_qb[7], w_vid};
+            mq[mq_wp] <= vram_qb[6:0];  mq_wp <= mq_wp + 4'd1;
+            w_last <= w_idx;  w_first <= 1'b0;  w_p <= 2'd0;
+            ws <= W_REQ;
+        end
+        W_REQ: if (!w_wait_g && !gr_req[0]) begin
+            if (w_p == 2'd2) begin                  // both planes requested: the tile's first pixel goes in
+                if (w_hx == 9'd375) ws <= W_IDLE;
+                else ws <= W_PIX;
+                w_hx <= w_hx + 9'd1;
+            end else begin
+                gr_req[0]  <= 1'b1;
+                gr_addr[0] <= {8'd0, w_txa};
+                w_wait_g   <= 1'b1;
+                w_p <= w_p + 2'd1;
+            end
+        end
+        default: ws <= W_IDLE;
+    endcase
+end
+
+// display: layer pixels from the line buffers, sprite pixel from the sprite buffer
+assign tb_ab = hcnt;
+wire [7:0] d_tb = vcnt[0] ? tb_qb1 : tb_qb0;
+wire [7:0] d_tx = vcnt[0] ? tx_qb1 : tx_qb0;
+wire [1:0] t_pen   = d_tb[1:0];
+wire [6:0] t_col   = {d_tx[4], d_tb[7:2]};
+wire [1:0] b0_pen  = d_tx[1:0];
+wire [1:0] b12_pen = d_tx[3:2];
+wire       city    = d_tx[5];
+wire       t_opq   = t_pen != 2'd0 || ty < 8'd56;
+logic [7:0] spr_px;
+assign lb_ab = gx;
+assign lb_wb = (ph == 3'd6) ? (gy[0] ? 2'b10 : 2'b01) : 2'b00;
+always_ff @(posedge clk) if (ph == 3'd6) spr_px <= gy[0] ? lb_qb1 : lb_qb0;
 
 logic [3:0] clut0;
 logic       pal_spr, pal_spr_d;
 always_comb begin
     pal_spr = 1'b0;
     if (spr_px[3:0] != 4'd0)  begin pal_a = SP_PAL + {8'd0, spr_px[3:0]};                    pal_spr = 1'b1; end
-    else if (t_opq)           pal_a = TX_PAL + {3'd0, t_col[6:0], t_pen};
+    else if (t_opq)           pal_a = TX_PAL + {3'd0, t_col, t_pen};
     else if (b12_pen != 2'd0) pal_a = BG_PAL + (city ? {7'd0, 3'b100, b12_pen} : {10'd0, b12_pen});
     else if (b0_pen != 2'd0)  pal_a = BG_PAL + {8'd0, b0_pen, 2'b00};
     else                      begin pal_a = SP_PAL + {8'd0, clut0};                          pal_spr = 1'b1; end
@@ -287,19 +435,33 @@ always_ff @(posedge clk) begin
     end
 end
 
-typedef enum logic [2:0] {S_IDLE, S_CLUT0, S_ATTR, S_CHECK, S_FETCH, S_DRAW, S_NEXT} sstate_t;
+// ---- sprites, one line ahead: the scanner issues each visible sprite's six row reads and moves on (up to 4 sprites
+// ahead); the drawer draws them in scan order as their rows arrive. Reads still in flight at a line restart are dropped.
+// A sprite needing the same rows as the previous fetched one reuses them (unused entries are all alike).
+typedef enum logic [2:0] {S_IDLE, S_CLUT0, S_ATTR, S_CHECK, S_ISSUE, S_NEXT} sstate_t;
+typedef enum logic [1:0] {D_IDLE, D_PEN0, D_DRAW} dstate_t;
 sstate_t     ss = S_IDLE;
+dstate_t     ds = D_IDLE;
 logic  [6:0] sk;
 logic  [2:0] sa;
 logic  [7:0] s_y, s_at, s_code, s_x;
 logic  [3:0] s_row;
 logic  [2:0] sf;
-logic        sf_cap;
-logic  [2:0] sf_idx;
-logic  [7:0] s_pl[6];
+logic        s_wait_g = 1'b0;
+logic [25:0] sm [4];                        // per sprite {reuse, zero rows 6, row 3, x 8, attribute 8}
+logic  [1:0] sm_wp = 2'd0, sm_rp = 2'd0, rs_rp = 2'd0, rq_wp = 2'd0;
+logic  [2:0] rq [4];                        // row select of each fetched sprite, for its replies
+logic [10:0] s_lkey;                        // {code, row} of the last fetched sprite
+logic        s_lok = 1'b0;
+logic  [2:0] sm_n = 3'd0;
+logic  [7:0] sb [24];                       // row bytes, 6 per sprite in request order
+logic  [4:0] sb_wp = 5'd0, sb_rp = 5'd0;
+logic  [5:0] sb_n = 6'd0;
+logic  [2:0] r_cnt = 3'd0;                  // rows of the oldest sprite received
+logic  [4:0] s_out = 5'd0, s_drop = 5'd0;   // rows requested and not received / to drop after a restart
+logic  [7:0] d_pl [6];
+logic  [7:0] d_at, d_x;
 logic  [4:0] sd;
-logic  [16:0] spr_rom_a;
-logic        spr_rom_zero;
 
 wire [6:0] s_last = alpha1v ? 7'd127 : 7'd63;
 wire [8:0] s_offs = {sk[6:4], 4'd15 - sk[3:0], 2'b00};
@@ -307,28 +469,37 @@ assign sram_ab = s_offs + {6'd0, sa};
 
 wire [9:0] s_sy  = 10'd257 - {2'b00, s_y};
 wire [9:0] s_rr  = {1'b0, gyn} - s_sy;
-wire [1:0] sf_half  = sf >= 3'd3 ? 2'd1 : 2'd0;
-wire [1:0] sf_plane = sf >= 3'd3 ? 2'(sf - 3'd3) : 2'(sf);
-wire [16:0] sf_off  = (sf_plane == 2'd0 ? 17'h2000 : sf_plane == 2'd1 ? 17'h0000 : 17'h1000) +
-                      {5'd0, s_code[6:0], sf_half[0], s_row};
-always_comb spr_rom_a = sp_base + sf_off;
+wire [3:0] s_rw  = s_at[7] ? 4'd15 - s_rr[3:0] : s_rr[3:0];
+function automatic [16:0] soff(input [2:0] f, input [6:0] code, input [3:0] row);
+    logic [1:0] pl;
+    pl   = f >= 3'd3 ? 2'(f - 3'd3) : f[1:0];
+    soff = (pl == 2'd0 ? 17'h2000 : pl == 2'd1 ? 17'h0000 : 17'h1000) + {5'd0, code, f >= 3'd3, row};
+endfunction
+logic [5:0] s_zr;                           // rows of this sprite past the sprite ROM (read 0)
+always_comb for (int k = 0; k < 6; k++) s_zr[k] = soff(3'(k), s_code[6:0], s_rw) >= sp_len;
 
-wire [3:0] sd_x  = s_at[6] ? 4'd15 - sd[3:0] : sd[3:0];
+wire        s_issue = ss == S_ISSUE && !s_wait_g && !gr_req[1];
+wire [25:0] d_m     = sm[sm_rp];
+wire        d_take  = ds == D_IDLE && sm_n != 3'd0 && (d_m[25] || sb_n >= 6'd6);
+wire        s_reuse = s_lok && s_lkey == {s_code[6:0], s_rw};
+wire        s_keep  = gr_rdy[1] && s_drop == 5'd0;
+wire        restart = ce_pix && hcnt == 9'd383;
+
+wire [3:0] sd_x  = d_at[6] ? 4'd15 - sd[3:0] : sd[3:0];
 wire [2:0] sd_b  = 3'd7 - sd_x[2:0];
-wire [2:0] sd_pen = sd_x[3] ? {s_pl[3][sd_b], s_pl[4][sd_b], s_pl[5][sd_b]}
-                            : {s_pl[0][sd_b], s_pl[1][sd_b], s_pl[2][sd_b]};
+wire [2:0] sd_pen = sd_x[3] ? {d_pl[3][sd_b], d_pl[4][sd_b], d_pl[5][sd_b]}
+                            : {d_pl[0][sd_b], d_pl[1][sd_b], d_pl[2][sd_b]};
+wire  d_blank = clut_q[3:0] == 4'd0 && d_pl[0] == 8'd0 && d_pl[1] == 8'd0 && d_pl[2] == 8'd0 &&
+                d_pl[3] == 8'd0 && d_pl[4] == 8'd0 && d_pl[5] == 8'd0;     // pen 0 clear and no other pen
 
 always_comb begin
-    clut_a = SP_CLUT + {5'd0, s_at[3:0], sd_pen};
+    clut_a = SP_CLUT + {5'd0, d_at[3:0], sd_pen};
     if (ss == S_CLUT0) clut_a = SP_CLUT;
-    if (ss == S_FETCH) clut_a = SP_CLUT + {5'd0, s_at[3:0], 3'd0};
+    if (ds == D_PEN0)  clut_a = SP_CLUT + {5'd0, d_at[3:0], 3'd0};
 end
-logic s_pen0_clear;
-wire  s_blank = s_pen0_clear && s_pl[0] == 8'd0 && s_pl[1] == 8'd0 && s_pl[2] == 8'd0 &&
-                s_pl[3] == 8'd0 && s_pl[4] == 8'd0 && s_pl[5] == 8'd0;
 
-wire   lb_we = ss == S_DRAW && !sf_cap && sd != 5'd0 && clut_q[3:0] != 4'd0;
-assign lb_aa = 9'({1'b0, s_x} + 9'd129 + {5'd0, 4'(sd - 5'd1)});
+wire   lb_we = ds == D_DRAW && sd != 5'd0 && clut_q[3:0] != 4'd0;
+assign lb_aa = 9'({1'b0, d_x} + 9'd129 + {5'd0, 4'(sd - 5'd1)});
 assign lb_da = {4'd0, clut_q[3:0]};
 assign lb_wa = lb_we ? (gyn[0] ? 2'b10 : 2'b01) : 2'b00;
 logic  clut0_cap = 1'b0;
@@ -336,14 +507,47 @@ logic  clut0_cap = 1'b0;
 always_ff @(posedge clk) begin
     clut0_cap <= ss == S_CLUT0;
     if (clut0_cap) clut0 <= clut_q[3:0];
-    if (sf_cap) begin
-        s_pl[sf_idx] <= (spr_rom_zero) ? 8'd0 : vid_rom_q;
-        sf_cap <= 1'b0;
+    gr_req[1] <= 1'b0;
+    if (gr_gnt[1]) s_wait_g <= 1'b0;
+    s_out <= s_out + {4'd0, s_issue} - {4'd0, gr_rdy[1]};
+    if (gr_rdy[1] && s_drop != 5'd0) s_drop <= s_drop - 5'd1;
+    if (s_keep) begin
+        sb[sb_wp] <= gr_q[{rq[rs_rp], 3'b000} +: 8];
+        sb_wp <= (sb_wp == 5'd23) ? 5'd0 : sb_wp + 5'd1;
+        r_cnt <= (r_cnt == 3'd5) ? 3'd0 : r_cnt + 3'd1;
+        if (r_cnt == 3'd5) rs_rp <= rs_rp + 2'd1;
     end
-    if (ce_pix && hcnt == 9'd383) begin
-        ss <= S_CLUT0;
-        sk <= 7'd0;
-        sa <= 3'd0;
+    sb_n <= sb_n + {5'd0, s_keep} - ((d_take && !d_m[25]) ? 6'd6 : 6'd0);
+    if (d_take && !d_m[25]) sb_rp <= (sb_rp >= 5'd18) ? sb_rp - 5'd18 : sb_rp + 5'd6;
+    sm_n <= sm_n + {2'd0, ss == S_CHECK && s_rr[9:4] == 6'd0 && sm_n < 3'd4} - {2'd0, d_take};
+    if (d_take) sm_rp <= sm_rp + 2'd1;
+
+    // drawer
+    case (ds)
+        D_IDLE: if (d_take) begin
+            if (!d_m[25]) for (int k = 0; k < 6; k++)                // reuse: keep the rows already held
+                d_pl[k] <= d_m[19 + k] ? 8'd0 : sb[(sb_rp + 5'(k) >= 5'd24) ? sb_rp + 5'(k) - 5'd24 : sb_rp + 5'(k)];
+            d_at <= d_m[7:0];  d_x <= d_m[15:8];
+            ds <= D_PEN0;
+        end
+        D_PEN0: begin sd <= 5'd0; ds <= D_DRAW; end
+        D_DRAW: begin
+            if (sd == 5'd16 || (sd == 5'd0 && d_blank)) ds <= D_IDLE;
+            sd <= sd + 5'd1;
+        end
+        default: ds <= D_IDLE;
+    endcase
+
+    // scanner (reset: no request may be lost in rom_rows' reset, so the counts stay true)
+    if (reset) begin
+        ss <= S_IDLE;  ds <= D_IDLE;  s_wait_g <= 1'b0;  s_out <= 5'd0;  s_drop <= 5'd0;  s_lok <= 1'b0;
+        sm_wp <= 2'd0;  sm_rp <= 2'd0;  rs_rp <= 2'd0;  rq_wp <= 2'd0;  sm_n <= 3'd0;
+        sb_wp <= 5'd0;  sb_rp <= 5'd0;  sb_n <= 6'd0;  r_cnt <= 3'd0;
+    end else if (restart) begin
+        ss <= S_CLUT0;  sk <= 7'd0;  sa <= 3'd0;  ds <= D_IDLE;
+        sm_wp <= 2'd0;  sm_rp <= 2'd0;  rs_rp <= 2'd0;  sm_n <= 3'd0;  sb_wp <= 5'd0;  sb_rp <= 5'd0;  sb_n <= 6'd0;
+        r_cnt <= 3'd0;  rq_wp <= 2'd0;  s_lok <= 1'b0;
+        s_drop <= s_out + {4'd0, s_issue} - {4'd0, gr_rdy[1]};
     end else case (ss)
         S_IDLE: ;
         S_CLUT0: ss <= S_ATTR;
@@ -359,27 +563,26 @@ always_ff @(posedge clk) begin
             else sa <= sa + 3'd1;
         end
         S_CHECK: begin
-            if (s_rr[9:4] == 6'd0) begin
-                s_row <= s_at[7] ? 4'd15 - s_rr[3:0] : s_rr[3:0];
+            if (s_rr[9:4] != 6'd0) ss <= S_NEXT;
+            else if (sm_n < 3'd4) begin
+                s_row <= s_rw;
+                sm[sm_wp] <= {s_reuse, s_zr, s_rw[2:0], s_x, s_at};
+                sm_wp <= sm_wp + 2'd1;
                 sf <= 3'd0;
-                ss <= S_FETCH;
-            end else ss <= S_NEXT;
-        end
-        S_FETCH: begin
-            s_pen0_clear <= clut_q[3:0] == 4'd0;
-            if (spr_slot) begin
-                sf_cap <= 1'b1;
-                sf_idx <= sf;
-                spr_rom_zero <= sf_off >= sp_len;
-                if (sf == 3'd5) begin sd <= 5'd0; ss <= S_DRAW; end
-                else sf <= sf + 3'd1;
+                if (s_reuse) ss <= S_NEXT;
+                else begin
+                    rq[rq_wp] <= s_rw[2:0];  rq_wp <= rq_wp + 2'd1;
+                    s_lkey <= {s_code[6:0], s_rw};  s_lok <= 1'b1;
+                    ss <= S_ISSUE;
+                end
             end
         end
-        S_DRAW: begin
-            if (!sf_cap) begin
-                if (sd == 5'd16 || (sd == 5'd0 && s_blank)) ss <= S_NEXT;
-                sd <= sd + 5'd1;
-            end
+        S_ISSUE: if (s_issue) begin
+            gr_req[1]  <= 1'b1;
+            gr_addr[1] <= {8'd0, sp_base + soff(sf, s_code[6:0], s_row)};
+            s_wait_g   <= 1'b1;
+            if (sf == 3'd5) ss <= S_NEXT;
+            else sf <= sf + 3'd1;
         end
         S_NEXT: begin
             if (sk == s_last) ss <= S_IDLE;

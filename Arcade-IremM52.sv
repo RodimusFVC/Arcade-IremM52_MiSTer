@@ -1,10 +1,10 @@
 //============================================================================
 //
-//  Irem1: early-80s Irem arcade hardware (M52 / M57 / M58 / Traverse USA boards) for MiSTer
+//  IremM52: early-80s Irem arcade hardware (M52 / M57 / M58 / Traverse USA boards) for MiSTer
 //  Copyright (C) 2026 Rodimus
 //
 //  Top level carried over from the Rodimus Konami82 core (Pac-Man core lineage, MikeJ / Sorgelig).
-//  Boards: M52, M57, M58, Traverse USA + the Irem sound board (rtl/irem1_dispatcher.sv dispatcher).
+//  Boards: M52, M57, M58, Traverse USA + the Irem sound board (rtl/iremm52_dispatcher.sv dispatcher).
 //
 //  Permission is hereby granted, free of charge, to any person obtaining a
 //  copy of this software and associated documentation files (the "Software"),
@@ -113,18 +113,21 @@ wire [1:0] ar = status[9:8];
 
 wire        art_fb;
 wire        art_wait, art_avail;
+wire        ddr_wait;                           // ddr_rom (DDR3 index-0 mirror)
+wire        rom_row_req, rom_row_rdy;           // ddr_rom row port (ROM reads from DDR3)
+wire [24:0] rom_row_addr;
+wire [63:0] rom_row_q;
 wire [11:0] art_cw, art_ch;
 assign VIDEO_ARX = (!ar) ? (art_fb ? art_cw : vert_view ? 12'd3 : 12'd4) : (ar - 1'd1);
 assign VIDEO_ARY = (!ar) ? (art_fb ? art_ch : vert_view ? 12'd4 : 12'd3) : 12'd0;
 
 `include "build_id.v"
 localparam CONF_STR = {
-	"Irem1;;",
+	"IremM52;;",
 	"P1,Video Options;",
 	"P1O89,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OC,Orientation,Vert,Horz;",
-	"P1OB,HDMI Flip,Off,On;",
-	"P1OM,CRT Flip,Off,On;",
+	"P1OM,Flip Screen,Off,On;",
 	"P1O[40:37],H Position (CRT),0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"P1O[44:41],V Position (CRT),0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"P1OGI,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
@@ -177,7 +180,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.ioctl_dout(ioctl_dout),
 	.ioctl_din(ioctl_din),
 	.ioctl_index(ioctl_index),
-	.ioctl_wait(art_wait),
+	.ioctl_wait(art_wait | ddr_wait),
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
@@ -244,8 +247,18 @@ wire [3:0] rstick0, rstick1;
 ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_0(.stick(joystick_r_analog_0), .dir(rstick0));
 ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_1(.stick(joystick_r_analog_1), .dir(rstick1));
 
+// A / B swap (index-1 flags2 bit 0, tools/gen_mra.py SWAP_AB_MACHINES): pad A drives the input map's button 2, B button 1
+function automatic [15:0] swap_ab(input [15:0] j);
+	swap_ab = {j[15:6], j[4], j[5], j[3:0]};
+endfunction
+wire [15:0] joy0_c = game_flags2[0] ? swap_ab(joystick_0) : joystick_0;
+wire [15:0] joy1_c = game_flags2[0] ? swap_ab(joystick_1) : joystick_1;
+
 wire [35:0] ctl36;
-ctl_ids ids(.joy0(joystick_0), .joy1(joystick_1), .kb(kb), .dir1(dir1), .dir2(dir2),
+// original before the A / B swap wire:
+// ctl_ids ids(.joy0(joystick_0), .joy1(joystick_1), .kb(kb), .dir1(dir1), .dir2(dir2),
+//             .coin1(coin1), .coin2(coin2), .coin3(1'b0), .ctl(ctl36));
+ctl_ids ids(.joy0(joy0_c), .joy1(joy1_c), .kb(kb), .dir1(dir1), .dir2(dir2),
             .coin1(coin1), .coin2(coin2), .coin3(1'b0), .ctl(ctl36));
 wire [63:0] ctl =
 {
@@ -309,17 +322,19 @@ wire ce_pix;
 wire        bd_hs, bd_vs, bd_hbl, bd_vbl;
 wire  [7:0] bd_r, bd_g, bd_b;
 
+
 wire        art_run, art_ddr;
 wire [31:0] art_fb_base;
 wire  [7:0] art_burstcnt, art_be;
 wire [28:0] art_addr;
 wire [63:0] art_din;
-wire        art_rd, art_we, art_clk;
+wire        art_rd, art_we, art_clk, art_busy, art_dout_ready;
+wire [63:0] art_dout;
 artwork #(.IDX(8'd5)) artwork
 (
 	.clk(CLK_SYS),
 	.sel(status[52:49]), .layer_off({status[58], status[55:53]}), .side_off(status[56]), .zoom(status[57]),
-	.crt_flip(status[22]), .hdmi_flip(status[11]), .turn(status[12]), .avail(art_avail),
+	.crt_flip(status[22]), .hdmi_flip(1'b0), .turn(status[12]), .avail(art_avail),
 	.hdmi_w(HDMI_WIDTH), .hdmi_h(HDMI_HEIGHT),
 	.ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr27), .ioctl_dout(ioctl_dout), .ioctl_wait(art_wait),
@@ -328,15 +343,15 @@ artwork #(.IDX(8'd5)) artwork
 	.hs_out(hs), .vs_out(vs), .hblank_out(hblank), .vblank_out(vblank), .rgb_out({r, g, b}),
 	.running(art_run), .ddr_owner(art_ddr), .canvas_w(art_cw), .canvas_h(art_ch),
 	.fb_base(art_fb_base), .fb_vbl(FB_VBL),
-	.DDRAM_CLK(art_clk), .DDRAM_BUSY(DDRAM_BUSY), .DDRAM_BURSTCNT(art_burstcnt), .DDRAM_ADDR(art_addr),
-	.DDRAM_DOUT(DDRAM_DOUT), .DDRAM_DOUT_READY(DDRAM_DOUT_READY), .DDRAM_RD(art_rd),
+	.DDRAM_CLK(art_clk), .DDRAM_BUSY(art_busy), .DDRAM_BURSTCNT(art_burstcnt), .DDRAM_ADDR(art_addr),
+	.DDRAM_DOUT(art_dout), .DDRAM_DOUT_READY(art_dout_ready), .DDRAM_RD(art_rd),
 	.DDRAM_DIN(art_din), .DDRAM_BE(art_be), .DDRAM_WE(art_we)
 );
 assign art_fb = art_run & ~direct_video;
 
 wire rotate_ccw = ~game_flags[7];
 wire no_rotate  = ~game_vert | status[12] | direct_video;
-wire flip       = status[11];
+wire flip       = 1'b0;
 wire        sr_fb_en, sr_clk, sr_rd, sr_we;
 wire  [4:0] sr_fb_format;
 wire [11:0] sr_fb_w, sr_fb_h;
@@ -350,7 +365,7 @@ screen_rotate screen_rotate
 	.*,
 	.FB_EN(sr_fb_en), .FB_FORMAT(sr_fb_format), .FB_WIDTH(sr_fb_w), .FB_HEIGHT(sr_fb_h),
 	.FB_BASE(sr_fb_base), .FB_STRIDE(sr_fb_stride),
-	.DDRAM_CLK(sr_clk), .DDRAM_BURSTCNT(sr_burstcnt), .DDRAM_ADDR(sr_addr), .DDRAM_DIN(sr_din),
+	.DDRAM_CLK(sr_clk), .DDRAM_BUSY(1'b0), .DDRAM_BURSTCNT(sr_burstcnt), .DDRAM_ADDR(sr_addr), .DDRAM_DIN(sr_din),
 	.DDRAM_BE(sr_be), .DDRAM_WE(sr_we), .DDRAM_RD(sr_rd)
 );
 
@@ -360,15 +375,38 @@ assign FB_WIDTH  = art_fb ? art_cw    : sr_fb_w;
 assign FB_HEIGHT = art_fb ? art_ch    : sr_fb_h;
 assign FB_BASE   = art_fb ? art_fb_base : sr_fb_base;
 assign FB_STRIDE = art_fb ? 14'd8192  : sr_fb_stride;
-assign DDRAM_CLK      = CLK_SYS;
-assign DDRAM_BURSTCNT = art_ddr ? art_burstcnt : sr_burstcnt;
-assign DDRAM_ADDR     = art_ddr ? art_addr : sr_addr;
-assign DDRAM_DIN      = art_ddr ? art_din : sr_din;
-assign DDRAM_BE       = art_ddr ? art_be : sr_be;
-assign DDRAM_WE       = art_ddr ? art_we : sr_we;
-assign DDRAM_RD       = art_ddr ? art_rd : sr_rd;
+wire        g_rd, g_we, g_busy, g_dout_ready;
+wire [63:0] g_dout, g_din;
+wire  [7:0] g_burstcnt, g_be;
+wire [28:0] g_addr;
+ddr_rom #(.ROW_INFL(8)) ddr_rom                 // ROW_INFL = the dispatcher's rom_rows INFL
+(
+	.clk(CLK_SYS),
+	.ioctl_download(ioctl_download), .ioctl_wr0(ioctl_wr & (ioctl_index == 8'd0)), .ioctl_addr(ioctl_addr),
+	.ioctl_dout(ioctl_dout), .ioctl_wait(ddr_wait),
+	.row_req(rom_row_req), .row_addr(rom_row_addr), .row_q(rom_row_q), .row_rdy(rom_row_rdy),
+	.byte_en(1'b0), .byte_addr(25'd0), .byte_q(), .byte_rdy(),
+	.ram_we(1'b0), .ram_addr(25'd0), .ram_din(64'd0), .ram_be(8'd0), .ram_wbusy(),
+	.sr_we(1'b0), .sr_addr(29'd0), .sr_din(64'd0), .sr_be(8'd0),
+	.DDRAM_CLK(), .DDRAM_BUSY(g_busy), .DDRAM_BURSTCNT(g_burstcnt), .DDRAM_ADDR(g_addr),
+	.DDRAM_DOUT(g_dout), .DDRAM_DOUT_READY(g_dout_ready), .DDRAM_RD(g_rd), .DDRAM_DIN(g_din),
+	.DDRAM_BE(g_be), .DDRAM_WE(g_we)
+);
 
-arcade_video #(256,24) arcade_video
+ddr_arb #(.SAME_CLK(1'b1), .CHUNK(8), .RWIN(64), .RWIN_G(8), .G_HOLD(4096), .SDEPTH(8), .G_INFL(8)) ddr_arb
+(
+	.clk(CLK_SYS), .clk_sys(CLK_SYS),
+	.sr_we(sr_we & ~art_fb), .sr_addr(sr_addr), .sr_din(sr_din), .sr_be(sr_be),
+	.g_rd(g_rd), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be),
+	.g_busy(g_busy), .g_dout(g_dout), .g_dout_ready(g_dout_ready),
+	.a_rd(art_rd), .a_we(art_we), .a_burstcnt(art_burstcnt), .a_addr(art_addr), .a_din(art_din), .a_be(art_be),
+	.a_busy(art_busy), .a_dout(art_dout), .a_dout_ready(art_dout_ready),
+	.DDRAM_CLK(DDRAM_CLK), .DDRAM_BUSY(DDRAM_BUSY), .DDRAM_BURSTCNT(DDRAM_BURSTCNT), .DDRAM_ADDR(DDRAM_ADDR),
+	.DDRAM_DOUT(DDRAM_DOUT), .DDRAM_DOUT_READY(DDRAM_DOUT_READY), .DDRAM_RD(DDRAM_RD), .DDRAM_DIN(DDRAM_DIN),
+	.DDRAM_BE(DDRAM_BE), .DDRAM_WE(DDRAM_WE)
+);
+
+arcade_video #(384,24) arcade_video   // widest board line (M62 24 MHz boards)
 (
 	.*,
 
@@ -383,7 +421,7 @@ arcade_video #(256,24) arcade_video
 	.fx(status[18:16])
 );
 
-irem1_dispatcher board
+iremm52_dispatcher board
 (
 	.clk(CLK_SYS),
 	.reset(reset),
@@ -404,6 +442,7 @@ irem1_dispatcher board
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wr0(ioctl_wr & (ioctl_index == 8'd0)),
+	.rom_row_req(rom_row_req), .rom_row_addr(rom_row_addr), .rom_row_q(rom_row_q), .rom_row_rdy(rom_row_rdy),
 
 	.crt_flip(status[22]),
 	.h_adj(status[40:37]),
